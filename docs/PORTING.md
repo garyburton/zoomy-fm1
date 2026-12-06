@@ -7,18 +7,18 @@ changes shape, and what is deliberately deferred:
 
 ## Voice mapping (Tone.js → C DSP, in `app/zoomy_core.c`)
 
-| Voice (pad) | Web (tone-engine.ts) | FM-1 v1 |
+| Voice (pad) | Web (tone-engine.ts) | FM-1 synth voices (default) |
 |---|---|---|
 | Kick (0) | MembraneSynth C1, pitchDecay .03, 6 oct | sine, pitch glide 120→47 Hz ~30 ms, exp decay τ≈110 ms |
 | Tom 1 (1) | MembraneSynth D2 | sine 82→73 Hz, τ≈90 ms |
-| Snare (2) | NoiseSynth → 1800 Hz bandpass | HP+LP noise + 190 Hz body sine |
+| Snare (2) | NoiseSynth → 1800 Hz bandpass | HP+LP noise (~3.4–5 kHz band) + 190 Hz body sine |
 | Tom 2 (3) | MembraneSynth B1 | sine 69→62 Hz, τ≈100 ms |
-| Closed hat (4) | NoiseSynth → 7500 Hz HP (MetalSynth avoided: cost) | HP noise, τ≈18 ms; **chokes open hat** |
+| Closed hat (4) | NoiseSynth → 7500 Hz HP (MetalSynth avoided: cost) | HP noise (one-pole ~5.7 kHz), τ≈18 ms; **chokes open hat** (3 ms fade) |
 | Tom 3 (5) | MembraneSynth G1 | sine 58→49 Hz, τ≈120 ms |
-| Open hat (6) | same, longer env | HP noise, τ≈90 ms |
-| Crash (7) | MetalSynth (6 FM osc) | HP noise + 2 detuned squares (cheap stand-in) |
+| Open hat (6) | same, longer env | HP noise (~5.7 kHz), τ≈90 ms |
+| Crash (7) | MetalSynth (6 FM osc) | bright HP noise + HF square partials 3190/4710 Hz (cheap stand-in; the original 517/743 Hz partials read as a low pitched tone) |
 | Extra 1 (8) | square blip A5 (placeholder) | square 880 Hz, τ≈40 ms (same placeholder) |
-| Ride (9) | FMSynth bell, harmonicity 8, idx 12 | 2-op FM, carrier 784 Hz, mod 8×, index decays with env |
+| Ride (9) | FMSynth bell, harmonicity 8, idx 12 | 2-op FM, carrier 980 Hz, mod 5.94×, index 18→3 with env, + HP stick noise |
 
 Tone ADSR stages become one exponential τ per voice. Gains follow the
 web per-voice dB volumes with headroom; the mix clamps at ±1.
@@ -65,7 +65,7 @@ web per-voice dB volumes with headroom; the mix clamps at ±1.
 | Pads 0–9 / keyboard 0–9 | **LIVE mode**: first 10 piano keys audition voices by pad number, velocity from `APP_TOUCH` (the RT‑223 pads are velocity-sensitive) |
 | +/− tempo, tap TEMPO | **SELECT** encoder (BPM), **HOME** button (tap) |
 | Pattern selector | **ALGO** encoder cycles Rock/Funk/Electro; editing makes it CUSTOM |
-| SOUND KIT selector | **PRESET** encoder cycles synth kits |
+| SOUND KIT selector | **PRESET** encoder cycles synth kits, then sampled factory kits 00–69 (when a bundle is loaded) |
 | FUNCTION (randomize) | **EDIT** button |
 | BANK (prev/next pattern) | ALGO encoder (web already adapted BANK; FM‑1 has a real pattern cycler) |
 | — (no web equivalent) | **K1** selected voice, **K2** swing, **K3** rotate voice, **K4** rotate pattern, **GLO** clear, **SEQ** LIVE↔GRID, **SAVE** stores pattern+settings (lit while unsaved) |
@@ -78,7 +78,7 @@ functions (no encoder "push" exists to map).
 
 ## Storage & MIDI
 
-- Settings record (magic `ZM01`): BPM, swing, kit, preset index,
+- Settings record (magic `ZM01`): BPM, swing, kit index (0–3 synth, 4–73 sampled), preset index,
   selected voice, mode, and the pattern masks. Saved with SAVE
   (and downloadable via the companion service as a file). Wrong
   magic/range → defaults (Rock starter).
@@ -90,10 +90,10 @@ functions (no encoder "push" exists to map).
 ## Milestones
 
 - [x] **M1** Research + repo: `base/` = fm1-base submodule, `app/` on
-  the template contract, pure-C core + host unit test (886 checks),
+  the template contract, pure-C core + host unit test,
   host-simulator script, screen in amber RT‑223 style.
 - [x] **M2** Device build: `./build.sh` produces `zoomy.fwsc`
-  (identity `FM-1_4200`, ~93 KB app image); all fm1-base build
+  (identity `FM-1_4200`, ~97 KB app image); all fm1-base build
   checks pass (no doubles, no 64-bit division, register-access).
   **Not yet flashed** — no hardware test yet. First flash: back up
   with M‑Flasher, install stock V15 if needed, then
@@ -103,7 +103,9 @@ functions (no encoder "push" exists to map).
 - [x] **M3** Browser emulator + installer site published:
   <https://garyburton.github.io/zoomy-fm1/> (`publish_site.sh app 0.1`
   → `gh-pages` branch; Emscripten via ~/emsdk, `PYTHON` must be
-  `base/.venv/bin/python`). Still TODO before a public release:
+  `base/.venv/bin/python`). Republished since at 0.2 (samples),
+  0.3 (emu persistence), 0.4 (click fix + synth retune). Still TODO
+  before a public release:
   check `FM-1_42` isn't a taken identity prefix against the hub.
 - [x] Sampled kits: packer + companion transfer + on-device playback
   (above); verified end-to-end on the host simulator (companion
@@ -112,7 +114,9 @@ functions (no encoder "push" exists to map).
   area in IndexedDB, and the app's own emu part
   (`app/web/emu/app.js`) adds Load/Unload samples… buttons that
   inject the bundle into the kept data area; verified in headless
-  Chromium (load, reload, and browser-restart persistence).
+  Chromium (load, reload, and browser-restart persistence). The
+  0.4 click fix (ADPCM encoder bug) and synth-brightness retune are
+  covered by DC/end-step/brightness regression tests.
 - [ ] **M4** Musical phase 2: sequencer MIDI out + clock in/out,
   Bluetooth MIDI (`ble = true` + `OBJ_BLE`), song mode (chain the
   patterns), per-voice tuning page.

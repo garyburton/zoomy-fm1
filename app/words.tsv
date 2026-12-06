@@ -45,6 +45,9 @@ BEAT	beat
 VOICE	voice
 VOL	volume
 SAVED	saved
+SAMPLES	samples
+LOADED	loaded
+BAD BUNDLE	bad bundle
 SAVE	save
 FAILED	failed
 RANDOM	random

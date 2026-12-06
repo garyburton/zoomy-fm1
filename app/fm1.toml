@@ -19,8 +19,8 @@ licence = "MPL-2.0"
 credits = "Built on fm1-base (Charles Vestal) and felucca-bsp; patterns ported from the Zoomy web recreation of the Zoom RT-223."
 # firmware.json, for firmware hubs (docs/FIRMWARE-JSON.md)
 author = "Gary Burton"
-description = "A pocket RT-223-style drum machine for the FM-1: 10 synthesized voices (kick, snare, hats, toms, crash, ride), a 16-step sequencer with the Zoomy web app's starter patterns, tap tempo and swing. Synth voices only in v1; sampled kits are planned."
+description = "A pocket RT-223-style drum machine for the FM-1: 10 voices (kick, snare, hats, toms, crash, ride), a 16-step sequencer with the Zoomy web app's starter patterns, tap tempo and swing. Synthesized by default; load your own Zoomy sample pack over USB for the RT-223's 70 sampled factory kits."
 tags = ["drum-machine", "sequencer"]
 install = "https://garyburton.github.io/zoomy-fm1/install/"
 site = "https://garyburton.github.io/zoomy-fm1/"
-screenshot = "docs/img/screen-main.png"   # TODO: capture with tests/screens.txt, then commit
+screenshot = "docs/img/screen-main.png"   # host-simulator capture; recapture app/build/host/boot.png here after UI changes

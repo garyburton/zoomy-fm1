@@ -6,10 +6,11 @@ RT-223** drum machine — to the FM-1's hardware, built on
 [**fm1-base**](https://github.com/charlesvestal/fm1-base)
 (`base/`, a git submodule on felucca-bsp).
 
-10 synthesized voices (kick, snare, hats, toms, crash, ride, extra),
-a 16-step sequencer with Zoomy's Rock/Funk/Electro starter patterns,
-randomize, tap tempo, swing, velocity-sensitive pad playing from the
-piano keys, and an amber RT‑223-style screen.
+10 voices (kick, snare, hats, toms, crash, ride, extra) — synthesized
+by default, or sampled from your own Zoomy pack — a 16-step sequencer
+with Zoomy's Rock/Funk/Electro starter patterns, randomize, tap
+tempo, swing, velocity-sensitive pad playing from the piano keys,
+and an amber RT‑223-style screen.
 
 ![screenshot](docs/img/screen-main.png)
 
@@ -20,7 +21,8 @@ piano keys, and an amber RT‑223-style screen.
 > the recovery notes in [docs/RESEARCH.md](docs/RESEARCH.md) §5.
 > Synth by default; load your Zoomy
 > sample pack with `tools/pack_samples.py` + the site's companion
-> page for the 70 sampled factory kits (see the manual).
+> page (or the emulator's Load samples… button) for the 70 sampled
+> factory kits (see the manual).
 
 ## Build & test
 
@@ -30,7 +32,7 @@ base/tools/setup_toolchain.sh                  # once: JieLi toolchain + SDK fil
                                                # (Linux x86-64; ~450 MB, kept local)
 ./build.sh                                     # device: app/build/zoomy.fwsc
 ./build.sh --host                              # host simulator
-./build.sh --web                               # browser emulator
+./build.sh --web                               # browser emulator (needs Emscripten on PATH)
 tests/run_tests.sh                             # core test + host-sim script, no hardware
 ./build.sh --install                           # flash app/build/zoomy.fwsc over USB-MIDI
 ```
@@ -38,7 +40,9 @@ tests/run_tests.sh                             # core test + host-sim script, no
 The pattern data is generated from the web app:
 `python3 tools/gen_patterns.py` rewrites `app/zoomy_presets.h` from
 `../zoomy/src/lib/patterns.ts` (run it after editing presets there;
-`tests/run_tests.sh` checks the committed header is fresh).
+`tests/run_tests.sh` checks the committed header is fresh). Kit
+names are generated the same way (`tools/gen_kits.py`), and sample
+bundles are packed with `tools/pack_samples.py` (see the manual).
 
 ## Controls (quick version)
 
@@ -55,11 +59,13 @@ app/            the firmware (fm1-base app contract)
   app.c/app.h   platform glue: input, screen, storage, MIDI
   zoomy_core.*  pure-C DSP + sequencer (host-testable, no platform deps)
   zoomy_presets.h  generated starter patterns (tools/gen_patterns.py)
+  zoomy_kits.h     generated factory-kit names (tools/gen_kits.py)
+  web/emu/app.js   emulator page part (Load samples… button)
   tests/        host-simulator script (basic.txt)
 base/           fm1-base submodule (felucca-bsp inside it)
 docs/           RESEARCH.md (FM-1 + ecosystem), PORTING.md (web→FM-1 map)
 tests/          test_core.c (unit), run_tests.sh (everything)
-tools/          gen_patterns.py
+tools/          gen_patterns.py, gen_kits.py, pack_samples.py
 build.sh        device / host / web / release / install wrapper
 ```
 

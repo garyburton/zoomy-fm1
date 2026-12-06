@@ -9,10 +9,13 @@
  *   hats       NoiseSynth through a 7500 Hz highpass
  *                             -> HP filtered noise (Zoomy deliberately
  *                                avoided MetalSynth here: cost)
- *   crash      MetalSynth     -> HP noise + two detuned squares (cheap
- *                                stand-in for six FM oscillators)
- *   ride       FM bell        -> two-operator FM (carrier G5,
- *                                harmonicity 8, index decaying)
+ *   crash      MetalSynth     -> bright HP noise + HF square partials
+ *                                3190/4710 Hz (cheap stand-in for six
+ *                                FM oscillators; the original 517/743 Hz
+ *                                partials sounded pitched and low)
+ *   ride       FM bell        -> two-op FM (carrier 980 Hz, modulator
+ *                                5.94x, index decaying 18 -> 3) + HP
+ *                                stick noise on the attack
  *   extra1     square blip    -> square, as in the web placeholder
  * Tone's ADSR decay+release stages are approximated by a single
  * exponential time constant per voice (see Z_TAU in z_init_kits()).
@@ -155,10 +158,10 @@ static void z_init_kits(void)
      * pitchDecay and octaves set the sweep extent; these are the
      * musical equivalents, tuned by ear against the web synth). */
     static const float F0[Z_NVOICE] = {
-        120.0f, 82.0f, 190.0f, 69.0f, 0.0f, 58.0f, 0.0f, 0.0f, 880.0f, 784.0f,
+        120.0f, 82.0f, 190.0f, 69.0f, 0.0f, 58.0f, 0.0f, 0.0f, 880.0f, 980.0f,
     };
     static const float F1[Z_NVOICE] = {
-        47.0f, 73.4f, 180.0f, 61.7f, 0.0f, 49.0f, 0.0f, 0.0f, 880.0f, 784.0f,
+        47.0f, 73.4f, 180.0f, 61.7f, 0.0f, 49.0f, 0.0f, 0.0f, 880.0f, 980.0f,
     };
     static const float HP[Z_NVOICE] = {
         0.0f, 0.0f, 0.60f, 0.0f, 0.45f, 0.0f, 0.45f, 0.30f, 0.0f, 0.0f,

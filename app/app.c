@@ -12,7 +12,8 @@
  *         turning a step on auditions it
  *   SELECT encoder  tempo (BPM 40-250, the RT-223 range)
  *   ALGO encoder    starter pattern (Rock / Funk / Electro)
- *   PRESET encoder  synth kit variation (Studio / Rock / Electro / Jazz)
+ *   PRESET encoder  kit: synth variations (Studio / Rock / Electro / Jazz),
+ *                   then sampled factory kits 00-69 when a bundle is loaded
  *   K1              selected voice (the GRID row)
  *   K2              swing 0-50%
  *   K3 / K4         rotate the selected voice / the whole pattern one step

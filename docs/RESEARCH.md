@@ -9,6 +9,9 @@ facts below are tagged there as `[HW]`/`[SDK]`/`[CODE]`/`[RE]`.
 > debug header. Back up the whole flash first (M-Flasher) and read the
 > recovery ladder in §5 before installing anything.
 
+> Project-specific status and milestones live in `docs/PORTING.md`;
+> this page is the dated (2026-12-06) research snapshot behind them.
+
 ## 1. The hardware
 
 The FM-1 is a ~$70 pocket FM synth (also sold as Cuvave): 6-operator FM

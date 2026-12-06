@@ -14,9 +14,10 @@ user data (the pool samples are not ours to redistribute): run this
 locally, upload the .bin to your own FM-1, never commit the result.
 
 Encoding (per unique assigned sample, role = its largest use):
-  mono mixdown, trim at -50 dB of peak, resample to the voice rate
-  (kick/toms 11025 Hz, the rest 22050 Hz), cap duration per voice,
-  fade the last 5 ms on one-shot samples; crash/open-hat/ride get a
+  mono mixdown with DC removal, trim at -50 dB of peak, resample to
+  the voice rate (kick/toms 11025 Hz, the rest 22050 Hz), cap
+  duration per voice, 25 ms raised-cosine end fade on one-shot
+  samples; crash/open-hat/ride get a
   separately-coded looped tail (zero-crossing loop point in the
   last 80 ms, replayed with decaying gain on the device).
   4-bit ADPCM (IMA-style): step table from s=8, s += s//10 + 2
