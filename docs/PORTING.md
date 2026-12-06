@@ -93,10 +93,11 @@ functions (no encoder "push" exists to map).
   `base/.venv/bin/python base/tools/fm1_install.py app/build/zoomy.fwsc`
   (or `./build.sh --install`). Check worst-block CPU on the meter,
   tune voices by ear against the web app, watch for screen tearing.
-- [ ] **M3** Browser emulator (`./build.sh --web`) page + installer
-  site (`tools/publish_site.sh`), verify against the Firmware Hub:
-  check `FM-1_42` isn't a taken identity prefix, set repo/install/
-  site in `app/fm1.toml` (release builds refuse until set).
+- [x] **M3** Browser emulator + installer site published:
+  <https://garyburton.github.io/zoomy-fm1/> (`publish_site.sh app 0.1`
+  → `gh-pages` branch; Emscripten via ~/emsdk, `PYTHON` must be
+  `base/.venv/bin/python`). Still TODO before a public release:
+  check `FM-1_42` isn't a taken identity prefix against the hub.
 - [ ] **M4** Musical phase 2: sequencer MIDI out + clock in/out,
   sampled kits (see above), Bluetooth MIDI (`ble = true` + `OBJ_BLE`),
   song mode (chain the patterns), per-voice tuning page.
