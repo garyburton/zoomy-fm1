@@ -98,6 +98,7 @@ static uint16_t v_srate[Z_NVOICE];
 static uint8_t v_shasloop[Z_NVOICE], v_stail[Z_NVOICE];
 static float v_sphase[Z_NVOICE], v_slast[Z_NVOICE], v_sloop_gain[Z_NVOICE];
 static int32_t v_spred[Z_NVOICE], v_sidx[Z_NVOICE], v_snib[Z_NVOICE];
+static uint16_t v_choke[Z_NVOICE];         /* frames of choke fade left (0 = none) */
 static float z_pitch_coeff;            /* membrane glide per sample */
 
 static uint32_t z_rand32(void)        /* xorshift32, seeded per use */
@@ -160,7 +161,7 @@ static void z_init_kits(void)
         47.0f, 73.4f, 180.0f, 61.7f, 0.0f, 49.0f, 0.0f, 0.0f, 880.0f, 784.0f,
     };
     static const float HP[Z_NVOICE] = {
-        0.0f, 0.0f, 0.35f, 0.0f, 0.72f, 0.0f, 0.72f, 0.8f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.60f, 0.0f, 0.45f, 0.0f, 0.45f, 0.30f, 0.0f, 0.0f,
     };
     int i;
     for (i = 0; i < Z_NVOICE; i++) {
@@ -405,10 +406,9 @@ void z_trigger(int voice, float velocity)
     if (velocity > 1.0f) velocity = 1.0f;
     /* a closed hat chokes an open one (and the reverse is not done:
      * opening from closed just layers, as on the web synth) */
-    if (voice == Z_CLOSED_HAT) {
-        v_env[Z_OPEN_HAT] = 0.0f;
-        v_sactive[Z_OPEN_HAT] = 0;
-    }
+    if (voice == Z_CLOSED_HAT)
+        v_choke[Z_OPEN_HAT] = 128;         /* ~3 ms ramp instead of a hard cut */
+    v_choke[voice] = 0;
     if (z_sample_kit_v >= 0 && sb_data) {
         const uint8_t *kt = sb_data + 32u + sb_samples * 20u
                           + ((uint32_t)z_sample_kit_v * Z_NVOICE + (uint32_t)voice) * 2u;
@@ -493,7 +493,20 @@ static void z_sample_segment(int v, int tail)
 
 static float z_sample_tick(int v)
 {
+    float gain = 1.0f;
     v_sphase[v] += (float)v_srate[v] / z_sr;
+    {   /* fade the last ~5 ms (output frames) of a one-shot, and of a
+         * looping tail's final pass, so the stop is never a step */
+        uint32_t seg_total = v_stail[v]
+            ? v_sframes[v] - v_shead_frames[v]
+            : (v_shasloop[v] ? v_shead_frames[v] : v_sframes[v]);
+        int final_pass = !v_shasloop[v] || (v_stail[v] && v_sloop_gain[v] < 0.13f);
+        if (final_pass && v_sframe[v] < seg_total) {
+            float remain = (float)(seg_total - v_sframe[v]) * z_sr / (float)v_srate[v];
+            if (remain < 220.0f)
+                gain = remain / 220.0f;
+        }
+    }
     while (v_sphase[v] >= 1.0f) {
         uint32_t seg_frames;
         v_sphase[v] -= 1.0f;
@@ -526,16 +539,30 @@ static float z_sample_tick(int v)
         v_slast[v] = z_sample_decode(v);
         v_sframe[v]++;
     }
-    return v_slast[v] * v_level[v] * (v_stail[v] ? v_sloop_gain[v] : 1.0f);
+    return v_slast[v] * v_level[v] * (v_stail[v] ? v_sloop_gain[v] : 1.0f) * gain;
 }
+
+static float z_synth_tick(int v);
 
 static float z_voice_tick(int v)
 {
+    float s = v_sactive[v] ? z_sample_tick(v) : z_synth_tick(v);
+    if (v_choke[v]) {
+        float g = (float)v_choke[v] / 128.0f;
+        v_choke[v]--;
+        s *= g;
+        if (!v_choke[v]) {
+            v_env[v] = 0.0f;
+            v_sactive[v] = 0;
+        }
+    }
+    return s;
+}
+
+static float z_synth_tick(int v)
+{
     float s = 0.0f;
-    float env;
-    if (v_sactive[v])
-        return z_sample_tick(v);
-    env = v_env[v];
+    float env = v_env[v];
     if (env <= 0.0f)
         return 0.0f;
     switch (v) {
@@ -552,7 +579,7 @@ static float z_voice_tick(int v)
         float a = r_hp[v] * r_bright > 1.0f ? 1.0f : r_hp[v] * r_bright;
         float hp = a * (v_hp_y1[v] + x - v_hp_x1[v]);
         v_hp_x1[v] = x; v_hp_y1[v] = hp;
-        v_lp_y1[v] += 0.25f * (hp - v_lp_y1[v]);
+        v_lp_y1[v] += 0.5f * (hp - v_lp_y1[v]);
         v_phase[v] += 190.0f / z_sr;
         if (v_phase[v] >= 1.0f) v_phase[v] -= 1.0f;
         s = v_lp_y1[v] * 1.6f + 0.5f * z_sinf(v_phase[v] * 6.2831853f);
@@ -568,26 +595,30 @@ static float z_voice_tick(int v)
         s = hp;
         if (v == Z_CRASH) {
             float sq = 0.0f;
-            v_phase[v] += 517.0f / z_sr;
+            v_phase[v] += 3190.0f / z_sr;
             if (v_phase[v] >= 1.0f) v_phase[v] -= 1.0f;
-            v_phase2[v] += 743.0f / z_sr;
+            v_phase2[v] += 4710.0f / z_sr;
             if (v_phase2[v] >= 1.0f) v_phase2[v] -= 1.0f;
-            sq += v_phase[v] < 0.5f ? 0.18f : -0.18f;
-            sq += v_phase2[v] < 0.5f ? 0.12f : -0.12f;
-            s = s * 0.7f + sq;
+            sq += v_phase[v] < 0.5f ? 0.10f : -0.10f;
+            sq += v_phase2[v] < 0.5f ? 0.07f : -0.07f;
+            s = s * 0.85f + sq;
         }
         break;
     }
     case Z_RIDE: {
-        /* two-op FM bell: carrier 784 Hz, modulator 8x, index
-         * decaying with the envelope (modulationIndex 12 -> ~2) */
-        float beta = 2.0f + 10.0f * env;
-        float car = 784.0f / z_sr;
-        v_phase2[v] += (784.0f * 8.0f) / z_sr;
+        /* two-op FM bell: carrier 980 Hz, modulator 5.94x, index
+         * decaying with the envelope (modulationIndex 18 -> ~3),
+         * plus HP noise "stick" that decays faster than the ping */
+        float beta = 3.0f + 15.0f * env;
+        float car = 980.0f / z_sr;
+        float x = z_white();
+        float hp = 0.3f * (v_hp_y1[v] + x - v_hp_x1[v]);
+        v_hp_x1[v] = x; v_hp_y1[v] = hp;
+        v_phase2[v] += (980.0f * 5.94f) / z_sr;
         if (v_phase2[v] >= 1.0f) v_phase2[v] -= 1.0f;
         v_phase[v] += car * (1.0f + beta * z_sinf(v_phase2[v] * 6.2831853f));
         v_phase[v] -= (float)(int32_t)v_phase[v];  /* wrap, any sign */
-        s = z_sinf(v_phase[v] * 6.2831853f);
+        s = z_sinf(v_phase[v] * 6.2831853f) + 0.35f * hp * env;
         break;
     }
     case Z_EXTRA1:
@@ -649,6 +680,7 @@ void z_silence(void)
     for (i = 0; i < Z_NVOICE; i++) {
         v_env[i] = 0.0f;
         v_sactive[i] = 0;
+        v_choke[i] = 0;
         v_slast[i] = 0.0f;
         v_hp_x1[i] = v_hp_y1[i] = v_lp_y1[i] = 0.0f;
     }

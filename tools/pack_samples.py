@@ -237,7 +237,7 @@ def adpcm_encode(samples):
             if err < 0:
                 err = -err
             if err < best_err:
-                best_err, best_nib, best_pred = err, best_nib | 8, c
+                best_err, best_nib, best_pred = err, mag | 8, c
         nibbles.append(best_nib)
         pred = best_pred
         idx += IDX_ADJ[best_nib & 7]
@@ -327,6 +327,9 @@ def prepare(raw, voice):
     first = next(i for i, x in enumerate(mono) if abs(x) > thr)
     last = len(mono) - 1 - next(i for i, x in enumerate(reversed(mono)) if abs(x) > thr)
     seg = mono[first:last + 1]
+    mean = sum(seg) / len(seg)         # drum-machine WAVs carry DC bias;
+    if mean != 0.0:                    # removing it here (and fading the
+        seg = [int(x - mean) for x in seg]   # end) is what stops end clicks
     out_len = min(len(seg) * rate // sr, int(rate * cap_s))
     if out_len <= 0:
         return rate, b"", None, 0, 0
@@ -353,10 +356,12 @@ def prepare(raw, voice):
         head = adpcm_encode(out[:split])
         tail = adpcm_encode(out[split:])
         return rate, head, tail, out_len, split
-    fade = min(int(rate * 0.005), out_len // 10)
-    if fade > 1:
+    fade = min(int(rate * 0.025), out_len // 5)
+    if fade > 1:                       # raised cosine to zero: no end click
+        import math
         for i in range(fade):
-            out[out_len - fade + i] = int(out[out_len - fade + i] * (fade - i) / fade)
+            g = 0.5 * (1.0 + math.cos(math.pi * i / fade))
+            out[out_len - fade + i] = int(out[out_len - fade + i] * g)
     return rate, adpcm_encode(out), None, out_len, out_len
 
 
@@ -461,6 +466,7 @@ def verify(path):
         print("verify: length/CRC mismatch", file=sys.stderr)
         return 1
     worst = 0.0
+    worst_end = 0.0
     for i in range(n_samples):
         off, frames, head_frames, head_bytes, rate, flags = struct.unpack_from(
             "<IIIIHH", raw, HEADER_LEN + ENTRY_LEN * i)
@@ -470,12 +476,22 @@ def verify(path):
         if frames and peak == 0:
             print(f"verify: sample {i} decodes silent", file=sys.stderr)
             return 1
+        if adpcm_encode(head) != blob[:head_bytes]:
+            print(f"verify: sample {i} re-encode differs (encoder/decoder mismatch)", file=sys.stderr)
+            return 1
         if flags & 1:
             tail = adpcm_decode(blob[head_bytes:], frames - head_frames)
-            tpeak = max((abs(x) for x in tail), default=0)
+            if adpcm_encode(tail) != blob[head_bytes:head_bytes + ((frames - head_frames + 1) // 2)]:
+                print(f"verify: sample {i} tail re-encode differs", file=sys.stderr)
+                return 1
             worst = max(worst, abs(tail[0]) / 32768 if tail else 0)
+        elif head:
+            worst_end = max(worst_end, abs(head[-1]) / 32768)
     print(f"verify ok: {kit_count} kits, {n_samples} samples, "
-          f"loop-entry max {worst*32768:.0f} (of 32768)")
+          f"loop-entry max {worst*32768:.0f}, worst sample-end {worst_end:.4f} FS")
+    if worst_end > 0.02:
+        print("verify: a sample ends loud (click risk)", file=sys.stderr)
+        return 1
     return 0
 
 

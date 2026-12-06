@@ -124,6 +124,8 @@ int main(int argc, char **argv)
     z_render_samples(buf, 100);
     CHECK(z_voice_active(Z_OPEN_HAT), "open hat ringing");
     z_trigger(Z_CLOSED_HAT, 0.9f);
+    CHECK(z_voice_active(Z_OPEN_HAT), "choke fades (still sounding briefly)");
+    z_render_samples(buf, 300);          /* >128-frame / ~3 ms choke fade */
     CHECK(!z_voice_active(Z_OPEN_HAT), "closed hat chokes open hat");
 
     /* every voice renders bounded, silent-start output */
@@ -219,7 +221,9 @@ int main(int argc, char **argv)
             pred += (nib[i] & 8) ? -diff : diff;
             if (pred > 32767) pred = 32767;
             if (pred < -32768) pred = -32768;
-            want[i] = (float)pred / 32768.0f * 0.95f;   /* kick sample gain */
+            /* kick sample gain, times the player's end-fade gain
+             * ((frames-i)/220 output frames remaining, see core) */
+            want[i] = (float)pred / 32768.0f * 0.95f * ((8 - i) / 220.0f);
             idx += (mag < 4) ? -1 : (int[]){0, 0, 0, 0, 2, 4, 6, 8}[mag];
             if (idx < 0) idx = 0;
             if (idx > 88) idx = 88;
@@ -290,6 +294,36 @@ int main(int argc, char **argv)
             CHECK(peak > 0.03f && peak <= 1.0f,
                   "kit00 voice %d peak %f", v, peak);
         }
+        /* no DC garbage (the encoder bug): rendered kit-00 voices
+         * must not sit at a rail - |mean| well under peak */
+        z_set_kit_index(4);
+        z_silence();
+        z_render_samples(buf, 200);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 4410);
+        {
+            double mean = 0, pk = 0;
+            for (i = 0; i < 4410; i++) {
+                mean += buf[i];
+                if (fabsf(buf[i]) > pk) pk = fabsf(buf[i]);
+            }
+            mean /= 4410.0;
+            CHECK(pk > 0.05, "sample kick peak %f", pk);
+            CHECK(fabs(mean) < 0.25 * pk, "sample kick DC mean %f peak %f", mean, pk);
+        }
+        /* no end click: a lone sample kick's tail is smooth to silence */
+        z_silence();
+        z_render_samples(buf, 500);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 44100);
+        {
+            double maxstep = 0;
+            for (i = 44100 - 4410 + 1; i < 44100; i++) {
+                double d = fabs((double)buf[i] - buf[i - 1]);
+                if (d > maxstep) maxstep = d;
+            }
+            CHECK(maxstep < 0.02, "sample end max step %f", maxstep);
+        }
         /* crash loops its tail: still active a second later */
         z_silence();
         z_render_samples(buf, 500);
@@ -309,6 +343,33 @@ int main(int argc, char **argv)
         CHECK(peak > 0.02f, "jazz snare synth peak %f", peak);
         free(bundle);
     }
+
+    /* synth brightness regression: hats/cymbals/snare must be bright
+     * (diff-energy ratio over the first 100 ms; the old recipes sat
+     * at 0.09-0.5, the fixed ones measure 0.66-2.5) */
+    {
+        static const struct { int v; float min_ratio; const char *name; } BR[] = {
+            {Z_CLOSED_HAT, 1.0f, "chat"}, {Z_OPEN_HAT, 1.0f, "ohat"},
+            {Z_CRASH, 1.0f, "crash"}, {Z_RIDE, 0.8f, "ride"},
+            {Z_SNARE, 0.3f, "snare"},
+        };
+        unsigned bi;
+        for (bi = 0; bi < sizeof BR / sizeof BR[0]; bi++) {
+            double e = 0, ed = 0;
+            z_init(44100.0f, 7u);
+            z_clear();
+            z_trigger(BR[bi].v, 0.9f);
+            z_render_samples(buf, 4410);
+            for (i = 1; i < 4410; i++) {
+                double d = buf[i] - buf[i - 1];
+                e += (double)buf[i] * buf[i];
+                ed += d * d;
+            }
+            CHECK(ed / (e + 1e-12) > BR[bi].min_ratio,
+                  "%s diff ratio %f", BR[bi].name, ed / (e + 1e-12));
+        }
+    }
+    z_init(44100.0f, 99u);
 
     CHECK(z_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u,
           "crc32 test vector: %08x", z_crc32((const uint8_t *)"123456789", 9));
