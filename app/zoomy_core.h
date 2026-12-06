@@ -49,6 +49,16 @@ int z_swing(void);
 void z_set_kit(int kit);                /* 0..Z_KIT_COUNT-1 synth variation */
 int z_kit(void);
 
+/* Kit index: 0..3 are the synth kits above; 4..73 are the sample
+ * factory kits 00..69 (only with a bundle attached, below - a voice
+ * with no sample in the kit keeps its synth sound, as in the web
+ * app). Without a bundle, indices >= 4 fall back to synth kit 0. */
+void z_set_kit_index(int index);
+int z_kit_index(void);
+int z_attach_samples(const uint8_t *bundle, uint32_t len);  /* 1 = held a valid bundle */
+int z_samples_present(void);
+int z_sample_kit_count(void);           /* 70 with a bundle, else 0 */
+
 void z_set_playing(int on);
 int z_playing(void);
 int z_current_step(void);               /* last step fired, -1 stopped */
@@ -73,6 +83,8 @@ float z_render_one(void);
 void z_render_samples(float *dst, int n);
 
 void z_silence(void);                    /* all voices off now (update/panic) */
+
+uint32_t z_crc32(const uint8_t *data, uint32_t len);  /* zlib CRC-32 (companion files) */
 
 /* Diagnostics for the host tests (and the on-screen CPU meter later). */
 int z_voice_active(int voice);

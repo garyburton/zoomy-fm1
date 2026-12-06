@@ -7,6 +7,7 @@ expect bpm 112
 expect preset 0
 expect mode 1
 expect playing 0
+expect samples 0
 # transport: PLAY runs the sequencer, steps advance (112 BPM 16th = 134 ms)
 tap PLAY
 wait 60

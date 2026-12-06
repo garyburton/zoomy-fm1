@@ -31,13 +31,14 @@
 #include "fastmath.h"
 #include "zoomy_core.h"
 #include "zoomy_core.c"
+#include "zoomy_kits.h"
 
 #define SET_MAGIC 0x5A4D3031u            /* "ZM01" */
 typedef struct {
     uint32_t magic;
     uint16_t bpm;
     uint16_t swing;
-    uint8_t kit;
+    uint8_t kit;                         /* kit index: 0..3 synth, 4..73 sample kits */
     int8_t preset;                       /* -1 = custom pattern */
     uint8_t sel_voice;
     uint8_t mode;                        /* 0 live, 1 grid */
@@ -51,6 +52,13 @@ static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO
                                          "PLAY", "REC", "OCT-", "OCT+"};
 static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"};
 static const char *const KIT_NAME[Z_KIT_COUNT] = {"STUDIO", "ROCK", "ELECTRO", "JAZZ"};
+/* kit index 0..3 synth, 4..73 sample factory kits (when loaded) */
+static const char *kit_label(int index)
+{
+    if (index >= Z_KIT_COUNT && index - Z_KIT_COUNT < z_sample_kit_count())
+        return Z_KIT70_NAMES[index - Z_KIT_COUNT];
+    return KIT_NAME[index >= 0 && index < Z_KIT_COUNT ? index : 0];
+}
 /* short row labels in DISPLAY_ORDER (kick, snare, chat, ohat, toms...) */
 static const char *const ROW_NAME[Z_NVOICE] = {"KCK", "SNR", "CHT", "OHT", "TM1",
                                                "TM2", "TM3", "CRSH", "RDE", "EXT"};
@@ -174,7 +182,7 @@ static void settings_defaults(void)
 static void settings_load(void)
 {
     if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC
-        || set.bpm < Z_BPM_MIN || set.bpm > Z_BPM_MAX || set.kit >= Z_KIT_COUNT
+        || set.bpm < Z_BPM_MIN || set.bpm > Z_BPM_MAX || set.kit > 73u
         || set.sel_voice >= Z_NVOICE || set.mode > 1u || set.swing > 50u
         || set.preset < -1 || set.preset >= (int)Z_PRESET_COUNT)
         settings_defaults();
@@ -184,7 +192,7 @@ static void settings_apply(void)         /* saved settings -> the core + UI */
 {
     z_pattern_set(set.pattern);
     z_set_bpm(set.bpm);
-    z_set_kit(set.kit);
+    z_set_kit_index(set.kit);            /* bundle first (app_init): >=4 needs it */
     z_set_swing(set.swing);
     ui.preset = set.preset;
     ui.sel_voice = set.sel_voice;
@@ -198,7 +206,7 @@ static void settings_grab_save(void)     /* core + UI -> the store, and save it 
     set.magic = SET_MAGIC;
     set.bpm = (uint16_t)z_bpm();
     set.swing = (uint16_t)z_swing();
-    set.kit = (uint8_t)z_kit();
+    set.kit = (uint8_t)z_kit_index();
     set.preset = (int8_t)ui.preset;
     set.sel_voice = ui.sel_voice;
     set.mode = ui.mode;
@@ -212,6 +220,8 @@ static void settings_grab_save(void)     /* core + UI -> the store, and save it 
     }
 }
 
+static int samp_attach_from_flash(void);   /* defined with the sample file, below */
+
 void app_init(void)
 {
 #ifdef PLAT_HOST
@@ -220,6 +230,7 @@ void app_init(void)
     z_init(44117.65f, 0x5EEDu);          /* the FM-1's actual crystal rate */
 #endif
     settings_load();
+    samp_attach_from_flash();            /* before settings: kit >= 4 needs the bundle */
     settings_apply();
 }
 
@@ -427,12 +438,14 @@ static void input(void)
             app_say("PATTERN", Z_PRESET_NAMES[next]);
             break;
         }
-        case EN_PRESET: {                              /* kit variation */
-            int kit = z_kit() + (int)e;
-            kit = ((kit % Z_KIT_COUNT) + Z_KIT_COUNT) % Z_KIT_COUNT;
-            z_set_kit(kit);
+        case EN_PRESET: {                              /* synth kits, then sample kits */
+            int total = Z_KIT_COUNT + z_sample_kit_count();
+            int next = z_kit_index() + (int)e;
+            next = ((next % total) + total) % total;
+            z_set_kit_index(next);
             set_dirty = 1;
-            app_say("KIT", KIT_NAME[kit]);
+            app_say("KIT", kit_label(next));
+            ui.redraw = 1;
             break;
         }
         case EN_K1: {                                  /* selected voice */
@@ -510,7 +523,7 @@ static void speak(void)
         text_cat(t, ". PATTERN ");
         text_cat(t, ui.preset >= 0 ? Z_PRESET_NAMES[ui.preset] : "CUSTOM");
         text_cat(t, ". KIT ");
-        text_cat(t, KIT_NAME[z_kit()]);
+        text_cat(t, kit_label(z_kit_index()));
         text_cat(t, ". ");
         text_cat(t, ui.mode ? "GRID" : "LIVE");
         text_cat(t, ". VOICE ");
@@ -578,7 +591,7 @@ static void draw(void)
     /* footer: kit, swing, selection, volume, hints */
     cv_begin(240, 44, C_BLACK);
     cv_text(4, 2, &FONT_XS, "KIT", C_GRAY);
-    cv_text(28, 2, &FONT_XS, KIT_NAME[z_kit()], C_WHITE);
+    cv_text(28, 2, &FONT_XS, kit_label(z_kit_index()), C_WHITE);
     cv_text(96, 2, &FONT_XS, "SWING", C_GRAY);
     int_text(z_swing(), t);
     text_cat(t, "%");
@@ -626,6 +639,170 @@ void app_frame(void)
     }
 }
 
+/* ------------------------------------------------------- sample file --- */
+/* The ZYS2 bundle (tools/pack_samples.py) in the data area: header
+ * sector at 0x97000, bundle bytes at 0x98000 (278528 max, ending
+ * before the panel store at 0xDC000). It arrives over the companion
+ * services (web companion page or fm1_companion.py put) while the
+ * sequencer is stopped; the header is erased at begin and rewritten
+ * last at commit, after a read-back CRC check, so a cut transfer
+ * leaves no bundle (synth kits) rather than a torn one. */
+#define SAMP_HDR_OFF 0x97000u
+#define SAMP_DATA_OFF 0x98000u
+#define SAMP_CAP 278528u
+#define SAMP_MAGIC 0x5A595332u           /* "ZYS2" */
+typedef struct {
+    uint32_t magic, len, crc, seq, inv_magic;
+} samp_hdr_t;
+static uint8_t samp_present;
+static uint32_t samp_len;
+static uint32_t wr_size, wr_next_sector;
+static int wr_kit_before = -1;
+
+static int samp_attach_from_flash(void)
+{
+    const uint8_t *hp = plat_data(SAMP_HDR_OFF);
+    samp_hdr_t h;
+    samp_present = 0;
+    samp_len = 0;
+    if (!hp)
+        return 0;
+    memcpy(&h, hp, sizeof h);
+    if (h.magic != SAMP_MAGIC || h.inv_magic != ~SAMP_MAGIC
+        || h.len < 32u || h.len > SAMP_CAP)
+        return 0;
+    {
+        const uint8_t *d = plat_data(SAMP_DATA_OFF);
+        if (d && z_attach_samples(d, h.len)) {
+            samp_present = 1;
+            samp_len = h.len;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+uint32_t app_file_count(void) { return 1; }
+
+int app_file(uint32_t i, plat_file_info_t *f)
+{
+    if (i != 0)
+        return -1;
+    f->name = "samples";
+    f->kind = PLAT_FK_SAMPLE;
+    f->flags = PLAT_FF_READ | PLAT_FF_WRITE | PLAT_FF_DELETE;
+    f->size = samp_present ? samp_len : 0u;
+    f->room = SAMP_CAP;
+    return 0;
+}
+
+int app_file_read(uint32_t i, uint32_t off, void *dst, uint32_t n)
+{
+    const uint8_t *src;
+    if (i != 0 || !samp_present || off > samp_len || n > samp_len - off)
+        return -1;
+    src = plat_data(SAMP_DATA_OFF + off);
+    if (!src)
+        return -1;
+    memcpy(dst, src, n);
+    return 0;
+}
+
+int app_file_begin(uint32_t i, uint32_t size)
+{
+    if (i != 0 || size < 32u || size > SAMP_CAP)
+        return -1;
+    wr_kit_before = z_kit_index();
+    z_silence();                         /* sounding samples read flash we are about to erase */
+    samp_present = 0;
+    samp_len = 0;
+    z_attach_samples(0, 0);
+    if (wr_kit_before >= Z_KIT_COUNT)
+        z_set_kit_index(0);              /* synth while the bundle is in flight */
+    if (plat_data_erase(SAMP_HDR_OFF))
+        return -1;                       /* old bundle invalid from here on */
+    wr_size = size;
+    wr_next_sector = SAMP_DATA_OFF;
+    return 0;
+}
+
+int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n)
+{
+    if (i != 0 || off > wr_size || n > wr_size - off)
+        return -1;
+    while (n) {
+        uint32_t addr = SAMP_DATA_OFF + off;
+        uint32_t sector = addr & ~0xFFFu;
+        uint32_t chunk = 0x1000u - (addr & 0xFFFu);
+        if (chunk > n)
+            chunk = n;
+        while (wr_next_sector <= sector) {
+            if (plat_data_erase(wr_next_sector))
+                return -1;
+            wr_next_sector += 0x1000u;
+        }
+        if (plat_data_write(addr, src, chunk))
+            return -1;
+        off += chunk;
+        src += chunk;
+        n -= chunk;
+    }
+    return 0;
+}
+
+int app_file_commit(uint32_t i, uint32_t size, uint32_t crc)
+{
+    const uint8_t *d, *hp;
+    samp_hdr_t h;
+    if (i != 0 || size != wr_size)
+        return -1;
+    d = plat_data(SAMP_DATA_OFF);
+    if (!d)
+        return -1;
+    if (z_crc32(d, size) != crc)
+        return -2;                       /* CRC mismatch: send it again */
+    memset(&h, 0, sizeof h);
+    h.magic = SAMP_MAGIC;
+    h.len = size;
+    h.crc = crc;
+    h.seq = 1;
+    hp = plat_data(SAMP_HDR_OFF);
+    if (hp) {
+        samp_hdr_t old;
+        memcpy(&old, hp, sizeof old);
+        if (old.magic == SAMP_MAGIC && old.inv_magic == ~SAMP_MAGIC)
+            h.seq = old.seq + 1u;
+    }
+    h.inv_magic = ~SAMP_MAGIC;
+    if (plat_data_write(SAMP_HDR_OFF, &h, sizeof h))
+        return -1;
+    if (samp_attach_from_flash()) {
+        app_say("SAMPLES", "LOADED");
+        if (wr_kit_before >= Z_KIT_COUNT)
+            z_set_kit_index(wr_kit_before);
+    } else {
+        app_say("SAMPLES", "BAD BUNDLE");
+    }
+    ui.redraw = 1;
+    return 0;
+}
+
+int app_file_delete(uint32_t i)
+{
+    if (i != 0)
+        return -1;
+    if (plat_data_erase(SAMP_HDR_OFF))
+        return -1;
+    samp_present = 0;
+    samp_len = 0;
+    z_attach_samples(0, 0);
+    z_silence();
+    if (z_kit_index() >= Z_KIT_COUNT)
+        z_set_kit_index(0);
+    app_say("SAMPLES", "CLEARED");
+    return 0;
+}
+
 /* ------------------------------------------------------------ companion --- */
 int app_file_busy(void) { return z_playing(); }   /* a file may come at any time: refuse while playing */
 void app_file_changed(uint32_t obj)
@@ -658,6 +835,10 @@ int app_expect(const char *what, int *got)
         *got = z_swing();
     else if (!strcmp(what, "lastvoice"))
         *got = last_voice;
+    else if (!strcmp(what, "samples"))
+        *got = samp_present;
+    else if (!strcmp(what, "kitidx"))
+        *got = z_kit_index();
     else if (!strcmp(what, "dirty"))
         *got = set_dirty;
     else if (!strcmp(what, "selbit0"))       /* step 0 of the selected voice */

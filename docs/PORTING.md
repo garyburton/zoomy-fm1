@@ -38,16 +38,23 @@ web per-voice dB volumes with headroom; the mix clamps at ±1.
 - **Tempo**: 40–250 BPM (RT-223 range), 16ths; duration from the
   actual crystal rate (44,117.65 Hz). Swing (0–50%) extends even
   16ths/shortens odd, bar length unchanged. Tap tempo on HOME.
-- **Kits v1 = synth variations** (Studio/Rock/Electro/Jazz: decay ×,
-  pitch ×, hat brightness, snare gain). The web app's sampled kits
-  (RT‑234 proxy samples, user-uploaded packs → 70 "factory" kits)
-  **do not port yet**: the RT‑234 pack's licence forbids distributing
-  its samples in software (zoomy keeps that folder gitignored), and
-  the FM‑1 has 1 MiB of flash (~580 KB app slot). Phase 2 options,
-  in order: (1) render our *own* kit samples (e.g. synthesized
-  offline) into the fm1-base `resources` region or ADPCM data area;
-  (2) companion/USB file transfer of user samples (`plat_file_*`,
-  `backup = true`); (3) the m-card microSD mod.
+- **Kits:** 4 synth variations by default (Studio/Rock/Electro/Jazz:
+  decay ×, pitch ×, hat brightness, snare gain). **Sampled kits
+  (done):** `tools/pack_samples.py` replicates the web app's
+  `buildSourceKits` + `factoryKitFiles` exactly (RT-234 A/B +
+  MRT-3B Kit1..20 rotation, Jazz/Voice-Percussion synth fallbacks,
+  clap substitution), then encodes the 135 unique assigned samples
+  of the Frankenstein pack — mono, trimmed at -50 dB, kick/toms at
+  11 kHz and the rest at 22 kHz, per-voice duration caps, IMA-style
+  ADPCM, crash/open-hat/ride tails separately coded for looping —
+  into a 277,563-byte ZYS2 bundle (budget 278,528). Upload it to
+  the FM-1's companion **samples** file (site companion page or
+  `fm1_companion.py put`); it is stored at flash 0x97000/0x98000,
+  header committed last after a read-back CRC. PRESET then cycles
+  00 BASIC ... 69 SFX 2 after the synth kits; voices without a
+  sample assignment keep their synth recipe. The bundle is user
+  data: pack locally, never commit it (the RT-234 licence forbids
+  redistribution, same as in the web repo).
 
 ## UI mapping (web → FM-1 panel, see `app/app.c` header)
 
@@ -98,6 +105,9 @@ functions (no encoder "push" exists to map).
   → `gh-pages` branch; Emscripten via ~/emsdk, `PYTHON` must be
   `base/.venv/bin/python`). Still TODO before a public release:
   check `FM-1_42` isn't a taken identity prefix against the hub.
+- [x] Sampled kits: packer + companion transfer + on-device playback
+  (above); verified end-to-end on the host simulator (companion
+  put/get byte-identical; boot from a flash image with a bundle).
 - [ ] **M4** Musical phase 2: sequencer MIDI out + clock in/out,
-  sampled kits (see above), Bluetooth MIDI (`ble = true` + `OBJ_BLE`),
-  song mode (chain the patterns), per-voice tuning page.
+  Bluetooth MIDI (`ble = true` + `OBJ_BLE`), song mode (chain the
+  patterns), per-voice tuning page.

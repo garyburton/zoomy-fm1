@@ -1,9 +1,12 @@
 # Zoomy for the FM-1 — manual (draft)
 
 A pocket recreation of the Zoom RhythmTrak RT-223 drum machine:
-10 synthesized voices (kick, tom 1, snare, tom 2, closed hat, tom 3,
-open hat, crash, extra 1, ride), a 16-step sequencer, starter patterns,
-tap tempo and swing. Synth voices only — no samples yet.
+10 voices (kick, tom 1, snare, tom 2, closed hat, tom 3, open hat,
+crash, extra 1, ride), a 16-step sequencer, starter patterns, tap
+tempo and swing. The voices are synthesized in the firmware by
+default; load a Zoomy sample pack (below) and the RT-223's 70 factory
+kits (00 BASIC ... 69 SFX 2) join the kit list, sample assignments
+exactly as in the web app.
 
 ## The screen
 
@@ -22,7 +25,7 @@ and volume. The currently playing step is outlined in white.
 | White keys (GRID) | keys 1–16 toggle those steps for the selected voice; turning a step on plays it |
 | SELECT encoder | tempo, 40–250 BPM |
 | ALGO encoder | starter pattern: Rock / Funk / Electro (editing makes it CUSTOM) |
-| PRESET encoder | synth kit: Studio / Rock / Electro / Jazz |
+| PRESET encoder | kit: Studio / Rock / Electro / Jazz, then (with samples loaded) 00 BASIC ... 69 SFX 2 |
 | K1 | selected voice (the GRID row) |
 | K2 | swing, 0–50% |
 | K3 / K4 | rotate the selected voice / whole pattern one step per detent |
@@ -39,3 +42,29 @@ over USB (fm1-base default).
 Updating firmware: REC held at power-on = update mode. A full recovery
 ladder is in the repository's `docs/RESEARCH.md` — back up your flash
 with M-Flasher before experimenting.
+
+## Loading a sample pack (the Frankenstein zip)
+
+The firmware ships synth-only. To add the sampled kits, exactly as
+the web app builds them from your uploaded pool:
+
+1. On your computer, pack the zip (never commit the result — the
+   samples are yours, not ours to redistribute):
+   `python3 tools/pack_samples.py ~/Downloads/Zoomy_Frankenstein_Samples.zip samples.bin`
+2. Stop playback on the FM-1 (PLAY = stopped), connect USB, and
+   upload `samples.bin` to the file named **samples** — either on
+   the [companion page](https://garyburton.github.io/zoomy-fm1/companion/)
+   of this site, or with
+   `fm1-base/tools/fm1_companion.py put samples.bin samples`.
+   The screen says SAMPLES LOADED. Deleting the file (companion
+   `rm samples`) returns to synth-only.
+
+Kit assignments follow the web app: factory kit N rotates through
+the pool's source kits (RT-234 A/B, MRT-3B kits), Jazz kits keep
+synth snare/hats, Voice Percussion substitutes a clap/rim sound.
+Samples are trimmed, resampled (kick/toms 11 kHz, the rest 22 kHz)
+and ADPCM-packed to fit the FM-1's flash; crash/open-hat/ride tails
+loop. Turning PRESET past Jazz cycles the 70 kits by their RT-223
+names. Settings remember the selected kit across power cycles —
+a sample kit selected while no bundle is loaded falls back to
+Studio.

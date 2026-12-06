@@ -22,6 +22,18 @@ enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_NOBJ };
 /* the computer may keep the settings as a file (fm1.toml companion = true) */
 #define APP_FILE_OBJS {{OBJ_SETTINGS, PLAT_FK_SETTINGS, PLAT_FF_READ | PLAT_FF_WRITE, "settings"}}
 int app_file_busy(void);                 /* 1: no file written now (playing) */
+
+/* the app's own companion file (fm1.toml companion = true): the ZYS2
+ * sample bundle (tools/pack_samples.py), kept in the data area at
+ * 0x97000 (header sector) + 0x98000 (bundle, 278528 bytes max) */
+#define APP_FILES
+uint32_t app_file_count(void);
+int app_file(uint32_t i, plat_file_info_t *f);
+int app_file_read(uint32_t i, uint32_t off, void *dst, uint32_t n);
+int app_file_begin(uint32_t i, uint32_t size);
+int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n);
+int app_file_commit(uint32_t i, uint32_t size, uint32_t crc);
+int app_file_delete(uint32_t i);
 void app_file_changed(uint32_t obj);     /* the computer wrote obj: load it again */
 
 /* the contract: the platform calls these */

@@ -10,5 +10,7 @@ base/.toolchain/
 
 # local only
 samples/
+samples.bin
+frankenstein.bin
 *.wav
 .DS_Store

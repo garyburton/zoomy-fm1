@@ -18,8 +18,9 @@ piano keys, and an amber RT‑223-style screen.
 > (`zoomy.fwsc`). **It has not been flashed to a real FM-1 yet.**
 > Before installing: back up the whole flash with M-Flasher and read
 > the recovery notes in [docs/RESEARCH.md](docs/RESEARCH.md) §5.
-> Synth voices only — sampled kits are planned (see
-> [docs/PORTING.md](docs/PORTING.md)).
+> Synth by default; load your Zoomy
+> sample pack with `tools/pack_samples.py` + the site's companion
+> page for the 70 sampled factory kits (see the manual).
 
 ## Build & test
 

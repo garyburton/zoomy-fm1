@@ -53,7 +53,8 @@ const uint8_t Z_DISPLAY_ORDER[Z_NVOICE] = {
 static float z_sr = 44100.0f;
 static int z_bpm_v = 112;
 static int z_swing_v = 0;              /* percent 0..50 */
-static int z_kit_v = 0;
+static int z_kit_v = 0;                /* synth variation 0..3 */
+static int z_sample_kit_v = -1;        /* 0..69 factory kit, -1 = synth mode */
 static int z_playing_v = 0;
 static int z_step_v = -1;              /* last step fired */
 static float z_step_left = 0.0f;       /* samples to the next step */
@@ -78,6 +79,25 @@ static float r_f1[Z_NVOICE];
 static float r_hp[Z_NVOICE];           /* highpass coefficient 0..1 */
 static float r_decay_mul, r_pitch_mul, r_bright;    /* kit modifiers */
 static float v_coeff[Z_NVOICE];        /* envelope decay per sample */
+
+/* sampled voices (bundle attached by the app; see z_attach_samples) */
+static const uint8_t *sb_data;              /* bundle start, 0 = none */
+static uint32_t sb_len, sb_data_off;
+static uint32_t sb_samples, sb_kits;        /* counts */
+static const uint8_t *sb_blob;              /* ADPCM data start */
+static int32_t ima_step[89];                /* pack_samples.py's table */
+static const int8_t ima_adj[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+static const float S_GAIN[Z_NVOICE] = {     /* per-voice sample gains */
+    0.95f, 0.80f, 0.80f, 0.80f, 0.50f, 0.80f, 0.50f, 0.40f, 0.60f, 0.55f,
+};
+static uint8_t v_sactive[Z_NVOICE];
+static const uint8_t *v_sbase[Z_NVOICE];
+static uint32_t v_sbytepos[Z_NVOICE], v_sframe[Z_NVOICE];
+static uint32_t v_sframes[Z_NVOICE], v_shead_frames[Z_NVOICE], v_shead_bytes[Z_NVOICE];
+static uint16_t v_srate[Z_NVOICE];
+static uint8_t v_shasloop[Z_NVOICE], v_stail[Z_NVOICE];
+static float v_sphase[Z_NVOICE], v_slast[Z_NVOICE], v_sloop_gain[Z_NVOICE];
+static int32_t v_spred[Z_NVOICE], v_sidx[Z_NVOICE], v_snib[Z_NVOICE];
 static float z_pitch_coeff;            /* membrane glide per sample */
 
 static uint32_t z_rand32(void)        /* xorshift32, seeded per use */
@@ -184,6 +204,10 @@ void z_init(float sample_rate_hz, uint32_t seed)
     z_rng = seed ? seed : 0x9E3779B9u;
     z_noise = 0x1234567u ^ seed;
     z_pitch_coeff = z_expf(-1.0f / (0.03f * z_sr));
+    { int32_t st = 8; int i;             /* pack_samples.py's step recurrence */
+      for (i = 0; i < 89; i++) { ima_step[i] = st; st += st / 10 + 2; } }
+    sb_data = 0; sb_len = sb_data_off = sb_samples = sb_kits = 0; sb_blob = 0;
+    z_sample_kit_v = -1;
     z_bpm_v = 112;
     z_swing_v = 0;
     z_kit_v = 0;
@@ -221,12 +245,64 @@ void z_set_kit(int kit)
     if (kit < 0) kit = 0;
     if (kit >= Z_KIT_COUNT) kit = Z_KIT_COUNT - 1;
     z_kit_v = kit;
+    z_sample_kit_v = -1;
     z_init_kits();
     { int i; for (i = 0; i < Z_NVOICE; i++)
         if (v_env[i] > 0.0f)
             v_coeff[i] = z_expf(-1.0f / (r_tau[i] * r_decay_mul * z_sr)); }
 }
 int z_kit(void) { return z_kit_v; }
+
+static uint32_t rd32le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+static uint32_t rd16le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8;
+}
+
+int z_attach_samples(const uint8_t *bundle, uint32_t len)
+{
+    uint32_t kits, samples, data_off, total;
+    sb_data = 0; sb_blob = 0; sb_samples = sb_kits = 0;
+    if (!bundle || len < 32u)
+        return 0;
+    if (bundle[0] != 'Z' || bundle[1] != 'Y' || bundle[2] != 'S' || bundle[3] != '2')
+        return 0;
+    if (rd16le(bundle + 4) != 2u)                    /* version */
+        return 0;
+    kits = rd16le(bundle + 6);
+    samples = rd16le(bundle + 8);
+    data_off = rd32le(bundle + 12);
+    total = rd32le(bundle + 16);
+    if (kits < 1u || kits > 70u || samples < 1u || samples > 512u)
+        return 0;
+    if (data_off != 32u + samples * 20u + kits * 10u * 2u)
+        return 0;
+    if (total < data_off || total > len)
+        return 0;
+    sb_data = bundle; sb_len = total; sb_data_off = data_off;
+    sb_samples = samples; sb_kits = kits;
+    sb_blob = bundle + data_off;
+    return 1;
+}
+int z_samples_present(void) { return sb_data != 0; }
+int z_sample_kit_count(void) { return sb_data ? (int)sb_kits : 0; }
+
+void z_set_kit_index(int index)
+{
+    if (index >= Z_KIT_COUNT && sb_data && index - Z_KIT_COUNT < (int)sb_kits) {
+        z_sample_kit_v = index - Z_KIT_COUNT;
+        return;
+    }
+    z_sample_kit_v = -1;
+    z_set_kit(index >= Z_KIT_COUNT ? 0 : index);   /* no bundle: synth 0 */
+}
+int z_kit_index(void)
+{
+    return z_sample_kit_v >= 0 ? Z_KIT_COUNT + z_sample_kit_v : z_kit_v;
+}
 
 void z_set_playing(int on)
 {
@@ -329,8 +405,41 @@ void z_trigger(int voice, float velocity)
     if (velocity > 1.0f) velocity = 1.0f;
     /* a closed hat chokes an open one (and the reverse is not done:
      * opening from closed just layers, as on the web synth) */
-    if (voice == Z_CLOSED_HAT)
+    if (voice == Z_CLOSED_HAT) {
         v_env[Z_OPEN_HAT] = 0.0f;
+        v_sactive[Z_OPEN_HAT] = 0;
+    }
+    if (z_sample_kit_v >= 0 && sb_data) {
+        const uint8_t *kt = sb_data + 32u + sb_samples * 20u
+                          + ((uint32_t)z_sample_kit_v * Z_NVOICE + (uint32_t)voice) * 2u;
+        int16_t sidx = (int16_t)rd16le(kt);
+        if (sidx >= 0 && (uint32_t)sidx < sb_samples) {
+            const uint8_t *e = sb_data + 32u + (uint32_t)sidx * 20u;
+            uint32_t frames = rd32le(e + 4);
+            if (frames > 0) {
+                v_sbase[voice] = sb_blob + rd32le(e);
+                v_sframes[voice] = frames;
+                v_shead_frames[voice] = rd32le(e + 8);
+                v_shead_bytes[voice] = rd32le(e + 12);
+                v_srate[voice] = (uint16_t)rd16le(e + 16);
+                v_shasloop[voice] = (uint8_t)(rd16le(e + 18) & 1u);
+                v_sbytepos[voice] = 0;
+                v_sframe[voice] = 0;
+                v_stail[voice] = 0;
+                v_sphase[voice] = 0.0f;
+                v_slast[voice] = 0.0f;
+                v_sloop_gain[voice] = 1.0f;
+                v_spred[voice] = 0;
+                v_sidx[voice] = 0;
+                v_snib[voice] = -1;
+                v_level[voice] = velocity * S_GAIN[voice];
+                v_env[voice] = 0.0f;
+                v_sactive[voice] = 1;
+                return;
+            }
+        }
+    }
+    v_sactive[voice] = 0;
     v_phase[voice] = 0.0f;
     v_phase2[voice] = 0.0f;
     v_freq[voice] = r_f0[voice] * r_pitch_mul;
@@ -345,10 +454,88 @@ static float z_step_samples(void)
     return (60.0f / (float)z_bpm_v) * (z_sr * 0.25f);
 }
 
+static float z_sample_decode(int v)    /* one IMA-ADPCM frame */
+{
+    int32_t nib, step, diff, mag;
+    if (v_snib[v] < 0) {
+        uint8_t b = v_sbase[v][v_sbytepos[v]++];
+        nib = b & 15;
+        v_snib[v] = (b >> 4) & 15;
+    } else {
+        nib = v_snib[v];
+        v_snib[v] = -1;
+    }
+    step = ima_step[v_sidx[v]];
+    mag = nib & 7;
+    diff = step >> 3;
+    if (mag & 4) diff += step;
+    if (mag & 2) diff += step >> 1;
+    if (mag & 1) diff += step >> 2;
+    v_spred[v] += (nib & 8) ? -diff : diff;
+    if (v_spred[v] > 32767) v_spred[v] = 32767;
+    if (v_spred[v] < -32768) v_spred[v] = -32768;
+    v_sidx[v] += ima_adj[mag];
+    if (v_sidx[v] < 0) v_sidx[v] = 0;
+    if (v_sidx[v] > 88) v_sidx[v] = 88;
+    return (float)v_spred[v] * (1.0f / 32768.0f);
+}
+
+static void z_sample_segment(int v, int tail)
+{
+    v_stail[v] = (uint8_t)tail;
+    v_sbytepos[v] = tail ? v_shead_bytes[v] : 0u;
+    v_sframe[v] = 0;
+    v_spred[v] = 0;
+    v_sidx[v] = 0;
+    v_snib[v] = -1;
+    v_slast[v] = 0.0f;
+}
+
+static float z_sample_tick(int v)
+{
+    v_sphase[v] += (float)v_srate[v] / z_sr;
+    while (v_sphase[v] >= 1.0f) {
+        uint32_t seg_frames;
+        v_sphase[v] -= 1.0f;
+        seg_frames = v_stail[v]
+            ? v_sframes[v] - v_shead_frames[v]
+            : (v_shasloop[v] ? v_shead_frames[v] : v_sframes[v]);
+        if (v_sframe[v] >= seg_frames) {
+            if (!v_stail[v] && v_shasloop[v]) {
+                z_sample_segment(v, 1);
+            } else if (v_stail[v] && v_shasloop[v]) {
+                v_sloop_gain[v] *= 0.82f;
+                if (v_sloop_gain[v] < 0.05f) {
+                    v_sactive[v] = 0;
+                    v_slast[v] = 0.0f;
+                    return 0.0f;
+                }
+                z_sample_segment(v, 1);
+            } else {
+                v_sactive[v] = 0;
+                v_slast[v] = 0.0f;
+                return 0.0f;
+            }
+            seg_frames = v_sframes[v] - v_shead_frames[v];
+            if (seg_frames == 0) {
+                v_sactive[v] = 0;
+                v_slast[v] = 0.0f;
+                return 0.0f;
+            }
+        }
+        v_slast[v] = z_sample_decode(v);
+        v_sframe[v]++;
+    }
+    return v_slast[v] * v_level[v] * (v_stail[v] ? v_sloop_gain[v] : 1.0f);
+}
+
 static float z_voice_tick(int v)
 {
     float s = 0.0f;
-    float env = v_env[v];
+    float env;
+    if (v_sactive[v])
+        return z_sample_tick(v);
+    env = v_env[v];
     if (env <= 0.0f)
         return 0.0f;
     switch (v) {
@@ -461,15 +648,30 @@ void z_silence(void)
     int i;
     for (i = 0; i < Z_NVOICE; i++) {
         v_env[i] = 0.0f;
+        v_sactive[i] = 0;
+        v_slast[i] = 0.0f;
         v_hp_x1[i] = v_hp_y1[i] = v_lp_y1[i] = 0.0f;
     }
+}
+
+uint32_t z_crc32(const uint8_t *data, uint32_t len)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t i;
+    for (i = 0; i < len; i++) {
+        uint32_t k;
+        crc ^= data[i];
+        for (k = 0; k < 8u; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1u));
+    }
+    return crc ^ 0xFFFFFFFFu;
 }
 
 int z_voice_active(int voice)
 {
     if (voice < 0 || voice >= Z_NVOICE)
         return 0;
-    return v_env[voice] > 0.0f;
+    return v_env[voice] > 0.0f || v_sactive[voice];
 }
 
 float z_voice_env(int voice)
