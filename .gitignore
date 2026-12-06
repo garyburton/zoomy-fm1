@@ -1,6 +1,6 @@
 # build products (device package, host sim, browser emu)
 app/build/
-app/web/
+app/web/words/   # generated screen-reader words (app/web/emu/ is source: tracked)
 *.fwsc
 
 # the fm1-base submodule carries its own .gitignore (.toolchain/, .venv/
