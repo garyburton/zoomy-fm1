@@ -15,3 +15,5 @@ samples.bin
 frankenstein.bin
 *.wav
 .DS_Store
+__pycache__/
+*.pyc
