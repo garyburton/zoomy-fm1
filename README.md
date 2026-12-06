@@ -9,7 +9,8 @@ RT-223** drum machine — to the FM-1's hardware, built on
 10 voices (kick, snare, hats, toms, crash, ride, extra) — synthesized
 by default, or sampled from your own Zoomy pack — a 16-step sequencer
 with Zoomy's Rock/Funk/Electro starter patterns, randomize, tap
-tempo, swing, velocity-sensitive pad playing from the piano keys,
+tempo, swing, per-voice sound shaping (TWEAK mode), velocity-sensitive
+pad playing from the piano keys,
 and an amber RT‑223-style screen.
 
 ![screenshot](docs/img/screen-main.png)
@@ -46,7 +47,7 @@ bundles are packed with `tools/pack_samples.py` (see the manual).
 
 ## Controls (quick version)
 
-**PLAY** run/stop · **SEQ** LIVE↔GRID · keys play pads (LIVE) or toggle
+**PLAY** run/stop · **SEQ** LIVE→GRID→TWEAK (sound shaping) · keys play pads (LIVE) or toggle
 steps (GRID) · **SELECT** tempo · **ALGO** pattern · **PRESET** kit ·
 **K1** voice · **K2** swing · **K3/K4** rotate · **EDIT** random ·
 **GLO** clear · **HOME** tap tempo · **SAVE** store · MASTER volume.

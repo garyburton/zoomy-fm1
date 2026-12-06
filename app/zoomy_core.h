@@ -73,6 +73,26 @@ int z_preset_count(void);
 const char *z_preset_name(int index);
 void z_randomize(uint32_t seed);        /* port of zoomy's randomPattern() */
 
+/* Per-voice sound-shaping parameters (the TWEAK page). Synth voices
+ * have their own parameter sets (2-6 each); a sampled voice has
+ * LEVEL/PITCH/ENV/TONE. Values persist per voice in the app's
+ * settings record via the snapshot/restore pair. */
+#define Z_PARAM_MAX 8
+#define Z_SAMPLE_PARAM_MAX 4
+typedef struct {
+    const char *name;
+    int16_t min, max, def;
+} z_param_def_t;
+int z_voice_is_sample(int voice);       /* sampled in the current kit */
+int z_param_count(int voice);           /* active set for this voice now */
+const z_param_def_t *z_param_def(int voice, int i);
+int z_param_get(int voice, int i);      /* active set */
+void z_param_set(int voice, int i, int v);
+void z_params_snapshot(int16_t synth[Z_NVOICE][Z_PARAM_MAX],
+                       int16_t sample[Z_NVOICE][Z_SAMPLE_PARAM_MAX]);
+void z_params_restore(const int16_t synth[Z_NVOICE][Z_PARAM_MAX],
+                      const int16_t sample[Z_NVOICE][Z_SAMPLE_PARAM_MAX]);
+
 /* Trigger a voice now (audio thread or main; a retrigger restarts it,
  * like Tone's triggerAttackRelease). Velocity 0..1. */
 void z_trigger(int voice, float velocity);

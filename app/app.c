@@ -34,7 +34,7 @@
 #include "zoomy_core.c"
 #include "zoomy_kits.h"
 
-#define SET_MAGIC 0x5A4D3031u            /* "ZM01" */
+#define SET_MAGIC 0x5A4D3032u            /* "ZM02": + per-voice params (ZM01 loads as defaults) */
 typedef struct {
     uint32_t magic;
     uint16_t bpm;
@@ -45,10 +45,19 @@ typedef struct {
     uint8_t mode;                        /* 0 live, 1 grid */
     uint8_t rsv[2];
     uint16_t pattern[Z_NVOICE];
+    int16_t sparams[Z_NVOICE][Z_PARAM_MAX];        /* synth shaping params */
+    int16_t xparams[Z_NVOICE][Z_SAMPLE_PARAM_MAX]; /* sample shaping params */
 } settings_t;
 static settings_t set;
 static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
 
+static const char *const MODE_NAME[3] = {"LIVE", "GRID", "TWEAK"};
+/* RT-223 amber backlit LCD: warm amber ground, black text/controls */
+#define LCD_BG RGB(238, 178, 64)
+#define LCD_CARD RGB(250, 206, 102)
+#define LCD_INK RGB(26, 17, 2)
+#define LCD_DIM RGB(110, 76, 20)
+#define LCD_CELL RGB(214, 158, 54)
 static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ",
                                          "PLAY", "REC", "OCT-", "OCT+"};
 static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"};
@@ -160,7 +169,8 @@ static struct {
     uint8_t redraw;
     int32_t preset;                      /* -1 custom */
     uint8_t sel_voice;
-    uint8_t mode;                        /* 0 live, 1 grid */
+    uint8_t mode;                        /* 0 live, 1 grid, 2 tweak */
+    uint8_t param_page;                  /* TWEAK: page of 4 params shown */
     uint32_t tap_t[4];
     uint32_t tap_n;                      /* taps held in tap_t (ring) */
     uint32_t turned_at[NE];
@@ -178,13 +188,14 @@ static void settings_defaults(void)
     set.mode = 1;                        /* open on the grid: that is the instrument */
     for (i = 0; i < Z_NVOICE; i++)
         set.pattern[i] = Z_PRESET_MASKS[0][i];
+    z_params_snapshot(set.sparams, set.xparams);   /* the core's defaults */
 }
 
 static void settings_load(void)
 {
     if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC
         || set.bpm < Z_BPM_MIN || set.bpm > Z_BPM_MAX || set.kit > 73u
-        || set.sel_voice >= Z_NVOICE || set.mode > 1u || set.swing > 50u
+        || set.sel_voice >= Z_NVOICE || set.mode > 2u || set.swing > 50u
         || set.preset < -1 || set.preset >= (int)Z_PRESET_COUNT)
         settings_defaults();
 }
@@ -195,6 +206,7 @@ static void settings_apply(void)         /* saved settings -> the core + UI */
     z_set_bpm(set.bpm);
     z_set_kit_index(set.kit);            /* bundle first (app_init): >=4 needs it */
     z_set_swing(set.swing);
+    z_params_restore(set.sparams, set.xparams);
     ui.preset = set.preset;
     ui.sel_voice = set.sel_voice;
     ui.mode = set.mode;
@@ -213,6 +225,7 @@ static void settings_grab_save(void)     /* core + UI -> the store, and save it 
     set.mode = ui.mode;
     for (i = 0; i < Z_NVOICE; i++)
         set.pattern[i] = z_pattern()[i];
+    z_params_snapshot(set.sparams, set.xparams);
     if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
         set_dirty = 0;
         app_say("SAVED", "");
@@ -355,7 +368,7 @@ static void input(void)
             uint32_t v = touch_vel(k);
             ui.vel[k] = (uint8_t)v;
             ui.last_key = (int32_t)k;
-            if (ui.mode == 0) {                          /* LIVE: first 10 keys are the pads */
+            if (ui.mode != 1) {                          /* LIVE/TWEAK: first 10 keys are the pads */
                 if (k < (uint32_t)Z_NVOICE)
                     pad_hit((int)k, (float)v / 127.0f);
             } else {                                   /* GRID: white keys toggle steps */
@@ -387,9 +400,9 @@ static void input(void)
             break;
         }
         case B_SEQ:
-            ui.mode = ui.mode ? 0 : 1;
+            ui.mode = (uint8_t)((ui.mode + 1u) % 3u);
             set_dirty = 1;
-            app_say(ui.mode ? "GRID" : "LIVE", "");
+            app_say(MODE_NAME[ui.mode], "");
             ui.redraw = 1;
             break;
         case B_HOME:
@@ -421,6 +434,41 @@ static void input(void)
             continue;
         ui.turned_at[k] = plat_ms();
         ui.redraw = 1;
+        if (ui.mode == 2) {                              /* TWEAK: knobs drive the shown params */
+            if (k == EN_K3) {                            /* voice */
+                int v = (int)ui.sel_voice + (int)e;
+                ui.sel_voice = (uint8_t)(((v % Z_NVOICE) + Z_NVOICE) % Z_NVOICE);
+                ui.param_page = 0;
+                set_dirty = 1;
+                app_say("VOICE", Z_VOICE_NAMES[ui.sel_voice]);
+            } else if (k == EN_K2) {                     /* page */
+                int pages = (z_param_count(ui.sel_voice) + 3) / 4;
+                int pg;
+                if (pages < 1) pages = 1;
+                pg = (int)ui.param_page + (int)e;
+                ui.param_page = (uint8_t)(((pg % pages) + pages) % pages);
+            } else if (k == EN_K4) {                     /* kit */
+                int total = Z_KIT_COUNT + z_sample_kit_count();
+                int next = z_kit_index() + (int)e;
+                next = ((next % total) + total) % total;
+                z_set_kit_index(next);
+                set_dirty = 1;
+            } else {                                     /* SELECT/ALGO/PRESET/K1 = the 4 params */
+                int idx = (int)ui.param_page * 4 + (int)(k - EN_SELECT);
+                if (idx >= 0 && idx < z_param_count(ui.sel_voice)) {
+                    const z_param_def_t *d = z_param_def(ui.sel_voice, idx);
+                    int step = (d->max - d->min > 60) ? 2 : 1;
+                    int nv = clampi(z_param_get(ui.sel_voice, idx) + (int)e * step, d->min, d->max);
+                    if (nv != z_param_get(ui.sel_voice, idx)) {
+                        z_param_set(ui.sel_voice, idx, nv);
+                        set_dirty = 1;
+                        if (!z_playing())
+                            queue_trigger(ui.sel_voice, 0.9f);
+                    }
+                }
+            }
+            continue;
+        }
         switch ((int)k) {
         case EN_SELECT: {                              /* tempo */
             int bpm = clampi(z_bpm() + (int)e, Z_BPM_MIN, Z_BPM_MAX);
@@ -526,7 +574,7 @@ static void speak(void)
         text_cat(t, ". KIT ");
         text_cat(t, kit_label(z_kit_index()));
         text_cat(t, ". ");
-        text_cat(t, ui.mode ? "GRID" : "LIVE");
+        text_cat(t, MODE_NAME[ui.mode]);
         text_cat(t, ". VOICE ");
         text_cat(t, Z_VOICE_NAMES[ui.sel_voice]);
         text_cat(t, ". ");
@@ -542,31 +590,73 @@ static void draw(void)
     int32_t row, s, step = z_current_step();
     uint32_t now = plat_ms(), pct = plat_master() * 100u / 4096u;
     /* header: name + message, pattern, big tempo */
-    cv_begin(240, 36, C_BLACK);
+    cv_begin(240, 36, LCD_BG);
     if (now < ui.msg_until) {
-        int32_t x = cv_text(8, 6, &FONT_B, ui.msg[0], C_WHITE);
-        cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
+        int32_t x = cv_text(8, 6, &FONT_B, ui.msg[0], LCD_INK);
+        cv_text(x + 8, 6, &FONT_B, ui.msg[1], LCD_INK);
     } else {
-        int32_t x = cv_text(8, 6, &FONT_B, APP_NAME, C_WHITE);
-        x = cv_text(x + 8, 4, &FONT_XS, ui.mode ? "GRID" : "LIVE", ui.mode ? C_HI : C_GRAY);
+        int32_t x = cv_text(8, 6, &FONT_B, APP_NAME, LCD_INK);
+        x = cv_text(x + 8, 4, &FONT_XS, MODE_NAME[ui.mode], LCD_DIM);
         (void)x;
         if (z_playing() && step >= 0) {
             int_text(step / 4 + 1, t);
-            cv_text(8, 22, &FONT_XS, "BEAT ", C_GRAY);
-            cv_text(40, 22, &FONT_XS, t, C_HI);
+            cv_text(8, 22, &FONT_XS, "BEAT ", LCD_DIM);
+            cv_text(40, 22, &FONT_XS, t, LCD_INK);
         }
-        cv_text(120, 22, &FONT_XS, "PATTERN", C_GRAY);
-        cv_text(168, 22, &FONT_XS, ui.preset >= 0 ? Z_PRESET_NAMES[ui.preset] : "CUSTOM", C_WHITE);
+        cv_text(120, 22, &FONT_XS, "PATTERN", LCD_DIM);
+        cv_text(168, 22, &FONT_XS, ui.preset >= 0 ? Z_PRESET_NAMES[ui.preset] : "CUSTOM", LCD_INK);
     }
     int_text(z_bpm(), t);
     {
         int32_t x = 232 - text_w(&FONT_B, t);
-        cv_text(x, 4, &FONT_B, t, C_HI);
-        cv_text(x - 34, 22, &FONT_XS, "BPM", C_GRAY);
+        cv_text(x, 4, &FONT_B, t, LCD_INK);
+        cv_text(x - 34, 22, &FONT_XS, "BPM", LCD_DIM);
     }
     cv_blit(0, 0);
+    if (ui.mode == 2) {
+        int v = ui.sel_voice;
+        int cnt = z_param_count(v);
+        int pages = (cnt + 3) / 4;
+        int j;
+        static const char *const ENC_LAB[4] = {"SELECT", "ALGO", "PRESET", "K1"};
+        if (pages < 1) pages = 1;
+        if (ui.param_page >= pages) ui.param_page = (uint8_t)(pages - 1);
+        cv_begin(240, 156, LCD_BG);
+        cv_text(6, 4, &FONT_B, Z_VOICE_NAMES[v], LCD_INK);
+        {
+            char hdr[24] = "";
+            text_cat(hdr, z_voice_is_sample(v) ? "SAMPLE" : "SYNTH");
+            text_cat(hdr, " ");
+            int_text((int32_t)ui.param_page + 1, t);
+            text_cat(hdr, t);
+            text_cat(hdr, "/");
+            int_text(pages, t);
+            text_cat(hdr, t);
+            cv_text(234 - text_w(&FONT_XS, hdr), 8, &FONT_XS, hdr, LCD_DIM);
+        }
+        for (j = 0; j < 4; j++) {
+            int idx = (int)ui.param_page * 4 + j;
+            int32_t x = 6 + (j % 2) * 116, y = 26 + (j / 2) * 62;
+            cv_rect(x, y, 112, 54, LCD_INK);
+            cv_rect(x + 1, y + 1, 110, 52, LCD_CARD);
+            cv_text(x + 6, y + 38, &FONT_XS, ENC_LAB[j], LCD_DIM);
+            if (idx < cnt) {
+                const z_param_def_t *d = z_param_def(v, idx);
+                int val = z_param_get(v, idx);
+                int32_t bw = (int32_t)(100 * (val - d->min) / (d->max - d->min));
+                cv_text(x + 6, y + 4, &FONT_XS, d->name, LCD_DIM);
+                int_text(val, t);
+                cv_text(x + 106 - text_w(&FONT_B, t), y + 2, &FONT_B, t, LCD_INK);
+                cv_rect(x + 6, y + 26, 100, 6, LCD_CELL);
+                if (bw > 0) cv_rect(x + 6, y + 26, bw, 6, LCD_INK);
+            } else {
+                cv_text(x + 6, y + 4, &FONT_XS, "--", LCD_DIM);
+            }
+        }
+        cv_blit(0, 40);
+    } else {
     /* the step grid: 10 rows (musical order) x 16 steps */
-    cv_begin(240, 156, C_BLACK);
+    cv_begin(240, 156, LCD_BG);
     for (row = 0; row < Z_NVOICE; row++) {
         int v = Z_DISPLAY_ORDER[row];
         int32_t y = 4 + row * 15;
@@ -576,36 +666,37 @@ static void draw(void)
         lab[1] = ' ';
         lab[2] = 0;
         text_cat(lab, ROW_NAME[row]);
-        cv_text(4, y + 2, &FONT_XS, lab, sel ? C_HI : C_GRAY);
+        cv_text(4, y + 2, &FONT_XS, lab, sel ? LCD_INK : LCD_DIM);
         for (s = 0; s < 16; s++) {
             int32_t x = 52 + s * 11;
             int on = (z_pattern()[v] & (1u << s)) != 0;
             int cur = z_playing() && s == step;
             if (cur)
-                cv_rect(x - 1, y - 1, 10, 12, C_WHITE);
-            cv_rect(x, y, 8, 10, on ? C_HI : C_DIM);
+                cv_rect(x - 1, y - 1, 10, 12, LCD_INK);
+            cv_rect(x, y, 8, 10, on ? LCD_INK : LCD_CELL);
             if (s % 4 == 0 && !on)
-                cv_rect(x, y, 8, 2, C_LINE);
+                cv_rect(x, y, 8, 2, LCD_DIM);
         }
     }
     cv_blit(0, 40);
+    }
     /* footer: kit, swing, selection, volume, hints */
-    cv_begin(240, 44, C_BLACK);
-    cv_text(4, 2, &FONT_XS, "KIT", C_GRAY);
-    cv_text(28, 2, &FONT_XS, kit_label(z_kit_index()), C_WHITE);
-    cv_text(96, 2, &FONT_XS, "SWING", C_GRAY);
+    cv_begin(240, 44, LCD_BG);
+    cv_text(4, 2, &FONT_XS, "KIT", LCD_DIM);
+    cv_text(28, 2, &FONT_XS, kit_label(z_kit_index()), LCD_INK);
+    cv_text(96, 2, &FONT_XS, "SWING", LCD_DIM);
     int_text(z_swing(), t);
     text_cat(t, "%");
-    cv_text(132, 2, &FONT_XS, t, C_HI);
-    cv_text(4, 16, &FONT_XS, "VOICE", C_GRAY);
-    cv_text(40, 16, &FONT_XS, Z_VOICE_NAMES[ui.sel_voice], C_HI);
-    cv_text(150, 16, &FONT_XS, "VOL", C_GRAY);
+    cv_text(132, 2, &FONT_XS, t, LCD_INK);
+    cv_text(4, 16, &FONT_XS, "VOICE", LCD_DIM);
+    cv_text(40, 16, &FONT_XS, Z_VOICE_NAMES[ui.sel_voice], LCD_INK);
+    cv_text(150, 16, &FONT_XS, "VOL", LCD_DIM);
     int_text((int32_t)pct, t);
     text_cat(t, "%");
-    cv_text(180, 16, &FONT_XS, t, C_WHITE);
+    cv_text(180, 16, &FONT_XS, t, LCD_INK);
     cv_text(4, 32, &FONT_XS,
-            ui.mode ? "KEYS=STEPS  K1=VOICE" : "KEYS=PADS  SEQ=GRID",
-            C_DIM);
+            ui.mode == 2 ? "K2=PAGE K3=VOICE K4=KIT" : ui.mode ? "KEYS=STEPS  K1=VOICE" : "KEYS=PADS  SEQ=GRID",
+            LCD_INK);
     cv_blit(0, 196);
 }
 
@@ -840,6 +931,10 @@ int app_expect(const char *what, int *got)
         *got = samp_present;
     else if (!strcmp(what, "kitidx"))
         *got = z_kit_index();
+    else if (!strcmp(what, "param0"))
+        *got = z_param_get(ui.sel_voice, 0);
+    else if (!strcmp(what, "parampages"))
+        *got = (z_param_count(ui.sel_voice) + 3) / 4;
     else if (!strcmp(what, "dirty"))
         *got = set_dirty;
     else if (!strcmp(what, "selbit0"))       /* step 0 of the selected voice */

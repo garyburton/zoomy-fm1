@@ -19,10 +19,14 @@ shot playing.png
 tap PLAY
 wait 40
 expect playing 0
-# LIVE mode: SEQ toggles, the first piano keys audition voices by pad number
+# SEQ cycles GRID -> TWEAK -> LIVE (was a plain toggle before TWEAK)
+tap SEQ
+wait 30
+expect mode 2
 tap SEQ
 wait 30
 expect mode 0
+# LIVE mode: the first piano keys audition voices by pad number
 key 0 down
 wait 60
 expect lastvoice 0
@@ -96,6 +100,29 @@ expect lastvoice 0
 midi 90 36 64
 wait 40
 expect lastvoice 1
+# TWEAK mode: SEQ on to 2; K3 selects the voice, SELECT turns param 0 (LEVEL)
+tap SEQ
+wait 30
+expect mode 2
+expect voice 1
+turn K3 1 10
+wait 100
+expect voice 2
+turn SELECT 1 10
+wait 100
+expect param0 102
+turn K2 1 10
+wait 100
+expect parampages 2
+# params, voice and mode persist across a reboot (SAVE stores them)
+tap SAVE
+wait 60
+expect dirty 0
+reboot
+wait 800
+expect mode 2
+expect voice 2
+expect param0 102
 # the screen reader hears the state
 listen
 wait 120

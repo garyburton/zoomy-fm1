@@ -24,6 +24,21 @@ static void bits_to_string(uint16_t bits, char out[17])
     out[16] = 0;
 }
 
+static double rms_range(const float *buf, int a, int b)
+{
+    double e = 0;
+    int i;
+    for (i = a; i < b; i++) e += (double)buf[i] * buf[i];
+    return sqrt(e / (b - a));
+}
+static int zcr_range(const float *buf, int a, int b)
+{
+    int i, n = 0;
+    for (i = a + 1; i < b; i++)
+        if ((buf[i] >= 0) != (buf[i - 1] >= 0)) n++;
+    return n;
+}
+
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -170,6 +185,69 @@ int main(int argc, char **argv)
     z_render_samples(buf, 2000);            /* crosses the barline */
     CHECK(z_current_step() == 0, "swing wraps to step 0, got %d",
           z_current_step());
+
+    /* per-voice parameters (TWEAK page): defaults, clamps, audibility */
+    {
+        double short_rms, long_rms;
+        int lo_zc, hi_zc;
+        int16_t snap_s[Z_NVOICE][Z_PARAM_MAX], snap_x[Z_NVOICE][Z_SAMPLE_PARAM_MAX];
+        z_init(44100.0f, 21u);
+        CHECK(z_param_count(Z_KICK) == 4, "kick params %d", z_param_count(Z_KICK));
+        CHECK(z_param_count(Z_SNARE) == 6, "snare params %d", z_param_count(Z_SNARE));
+        CHECK(z_param_count(Z_CLOSED_HAT) == 3, "chat params");
+        CHECK(z_param_get(Z_KICK, 0) == 100, "kick LEVEL default");
+        CHECK(z_param_get(Z_KICK, 1) == 0, "kick PITCH default");
+        z_param_set(Z_KICK, 0, 999);
+        CHECK(z_param_get(Z_KICK, 0) == 150, "LEVEL clamps hi");
+        z_param_set(Z_KICK, 1, -99);
+        CHECK(z_param_get(Z_KICK, 1) == -12, "PITCH clamps lo");
+        z_param_set(Z_KICK, 7, 5);      /* out of range index: no crash */
+        /* LEVEL 0 silences the synth kick */
+        z_init(44100.0f, 21u);
+        z_clear();
+        z_param_set(Z_KICK, 0, 0);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 4410);
+        peak = 0.0f;
+        for (i = 0; i < 4410; i++)
+            if (fabsf(buf[i]) > peak) peak = fabsf(buf[i]);
+        CHECK(peak < 1e-6f, "LEVEL 0 kick peak %f", peak);
+        /* DECAY: short decay dies by 100-200 ms, long still rings */
+        z_init(44100.0f, 21u);
+        z_clear();
+        z_param_set(Z_KICK, 2, 10);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 8820);
+        short_rms = rms_range(buf, 4410, 8820);
+        z_init(44100.0f, 21u);
+        z_clear();
+        z_param_set(Z_KICK, 2, 250);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 8820);
+        long_rms = rms_range(buf, 4410, 8820);
+        CHECK(short_rms < long_rms * 0.5, "DECAY short %f long %f", short_rms, long_rms);
+        /* PITCH: +12 st crosses zero far more often than -12 st */
+        z_init(44100.0f, 21u);
+        z_clear();
+        z_param_set(Z_KICK, 1, -12);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 2205);
+        lo_zc = zcr_range(buf, 0, 2205);
+        z_init(44100.0f, 21u);
+        z_clear();
+        z_param_set(Z_KICK, 1, 12);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 2205);
+        hi_zc = zcr_range(buf, 0, 2205);
+        CHECK(hi_zc > lo_zc * 3 / 2 + 2, "PITCH zc lo %d hi %d", lo_zc, hi_zc);
+        /* snapshot/restore round-trips */
+        z_init(44100.0f, 21u);
+        z_param_set(Z_KICK, 0, 42);
+        z_params_snapshot(snap_s, snap_x);
+        z_param_set(Z_KICK, 0, 99);
+        z_params_restore(snap_s, snap_x);
+        CHECK(z_param_get(Z_KICK, 0) == 42, "param restore %d", z_param_get(Z_KICK, 0));
+    }
 
     /* kits: all render, values stay in range */
     for (v = 0; v < Z_KIT_COUNT; v++) {
@@ -341,6 +419,48 @@ int main(int argc, char **argv)
         for (i = 0; i < 2205; i++)
             if (fabsf(buf[i]) > peak) peak = fabsf(buf[i]);
         CHECK(peak > 0.02f, "jazz snare synth peak %f", peak);
+        /* sample params: LEVEL/PITCH/ENV on the sampled kick/crash */
+        z_set_kit_index(4);
+        CHECK(z_voice_is_sample(Z_KICK), "kit00 kick is sampled");
+        CHECK(z_param_count(Z_KICK) == 4, "sample param count");
+        z_param_set(Z_KICK, 0, 0);      /* LEVEL 0: silent */
+        z_silence();
+        z_render_samples(buf, 200);
+        z_trigger(Z_KICK, 0.9f);
+        z_render_samples(buf, 4410);
+        peak = 0.0f;
+        for (i = 0; i < 4410; i++)
+            if (fabsf(buf[i]) > peak) peak = fabsf(buf[i]);
+        CHECK(peak < 1e-6f, "sample LEVEL 0 peak %f", peak);
+        z_param_set(Z_KICK, 0, 100);
+        /* PITCH +12: the one-shot ends in under 70% of the unpitched time */
+        {
+            int t0 = 0, t12 = 0, t;
+            z_silence();
+            z_render_samples(buf, 200);
+            z_trigger(Z_KICK, 0.9f);
+            for (t = 0; t < 44100 && z_voice_active(Z_KICK); t += 441)
+                z_render_samples(buf, 441);
+            t0 = t;
+            z_param_set(Z_KICK, 1, 12);
+            z_silence();
+            z_render_samples(buf, 200);
+            z_trigger(Z_KICK, 0.9f);
+            for (t = 0; t < 44100 && z_voice_active(Z_KICK); t += 441)
+                z_render_samples(buf, 441);
+            t12 = t;
+            CHECK(t0 > 1000 && t12 < t0 * 7 / 10,
+                  "sample PITCH durations %d -> %d", t0, t12);
+            z_param_set(Z_KICK, 1, 0);
+        }
+        /* ENV 0 gates a looping crash off quickly */
+        z_silence();
+        z_render_samples(buf, 200);
+        z_param_set(Z_CRASH, 2, 0);
+        z_trigger(Z_CRASH, 0.9f);
+        z_render_samples(buf, 22050);
+        CHECK(!z_voice_active(Z_CRASH), "ENV 0 gates crash");
+        z_param_set(Z_CRASH, 2, 100);
         free(bundle);
     }
 

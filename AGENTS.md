@@ -16,7 +16,7 @@ kits with the **same sample assignments the web app builds** from the
 user's uploaded pool. Live at <https://garyburton.github.io/zoomy-fm1/>
 (installer, browser emulator, manual, companion page).
 
-**Status:** host-tested and device-buildable, published as 0.5. As of
+**Status:** host-tested and device-buildable, published as 0.6. As of
 writing there is **no confirmed real-hardware flash test yet** — don't
 claim hardware verification. Before any first flash: full flash backup
 with M-Flasher and the recovery ladder in `docs/RESEARCH.md` §5.
@@ -26,7 +26,7 @@ with M-Flasher and the recovery ladder in `docs/RESEARCH.md` §5.
 | Path | What |
 |---|---|
 | `app/app.c`, `app/app.h` | Platform glue (fm1-base app contract): input, screen, settings storage, MIDI, companion sample file. Part of the unity build. |
-| `app/zoomy_core.{c,h}` | **Pure-C DSP + sequencer, no platform deps.** Synthesized drum voices, step sequencer, sample playback (ZYS2/ADPCM). Host-testable — most DSP work happens here + `tests/test_core.c`. |
+| `app/zoomy_core.{c,h}` | **Pure-C DSP + sequencer, no platform deps.** Synthesized drum voices, step sequencer, sample playback (ZYS2/ADPCM), per-voice shaping params. Host-testable — most DSP work happens here + `tests/test_core.c`. |
 | `app/zoomy_presets.h` | **Generated** starter patterns (Rock/Funk/Electro). Never hand-edit; edit `../zoomy/src/lib/patterns.ts`, run `tools/gen_patterns.py`. |
 | `app/zoomy_kits.h` | **Generated** 70 factory-kit names. Never hand-edit; edit `../zoomy/src/lib/rt223-data.ts`, run `tools/gen_kits.py`. |
 | `app/fm1.toml` | Build/site config, package identity `FM-1_42…`, emu parts, URLs. |
@@ -64,9 +64,19 @@ with M-Flasher and the recovery ladder in `docs/RESEARCH.md` §5.
   `z_set_kit()` is synth-only; `z_set_kit_index()` spans both.
   In a sample kit, voices with assignment −1 keep their synth recipe
   (e.g. Jazz snare/hats — same rule as the web app).
+- **TWEAK mode** (`SEQ` cycles LIVE→GRID→TWEAK): the four main
+  encoders drive the selected voice's on-screen params, four per
+  page (K2 page, K3 voice, K4 kit; keys audition; a stopped param
+  turn previews the voice). **Param slot indices in
+  `SYNTH_PARAMS` are load-bearing** — trigger/tick reads them by
+  position (DECAY is slot 1 for snare/hats/crash/ride, slot 2 for
+  kick/toms/extra); reordering defs means updating the DSP code.
+  Synth and sampled params are separate stores, snapshotted to
+  settings together. Display palette is the amber LCD set
+  (`LCD_BG` etc. in `app.c`): black text on amber everywhere.
 - **Settings:** store object `OBJ_SETTINGS` at flash `0xFC000`
-  (magic `ZM01`): bpm, swing, kit **index**, preset, selected voice,
-  mode, pattern masks. Bad magic/range → Rock defaults. Panel
+  (magic `ZM02`): bpm, swing, kit **index**, preset, selected voice,
+  mode, pattern masks, per-voice synth+sample params. Bad magic/range → Rock defaults. Panel
   calibration is `OBJ_PANEL` at `0xDC000`. Take offsets from
   `app.h` `APP_STORE_MAP`, never invent new ones casually.
 
@@ -191,7 +201,7 @@ master). Both `PYTHON` (Pillow for fonts) and `emcc` on PATH are
 required or it dies mid-build. After publishing: confirm
 `gh api repos/garyburton/zoomy-fm1/pages/builds/latest` → `built`,
 curl `/`, `/emu/`, `/install/`, `/companion/`, `/manual/` for 200s.
-Bump the minor version for feature releases (current: **0.5**).
+Bump the minor version for feature releases (current: **0.6**).
 Release builds refuse until `fm1.toml` has author/repo/install/
 site/screenshot — all are set; keep `words.tsv`'s `# url:` in sync
 with the site URL.

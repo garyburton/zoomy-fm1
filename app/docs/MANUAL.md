@@ -20,7 +20,7 @@ and volume. The currently playing step is outlined in white.
 | Control | What it does |
 |---|---|
 | PLAY | run / stop the sequencer |
-| SEQ | toggle LIVE and GRID modes |
+| SEQ | cycle LIVE → GRID → TWEAK modes |
 | Keys (LIVE) | first 10 piano keys play the 10 voices (velocity-sensitive) |
 | White keys (GRID) | keys 1–16 toggle those steps for the selected voice; turning a step on plays it |
 | SELECT encoder | tempo, 40–250 BPM |
@@ -34,6 +34,23 @@ and volume. The currently playing step is outlined in white.
 | HOME | tap tempo (tap twice or more) |
 | SAVE | store pattern + settings (lit while there are unsaved changes) |
 | MASTER pot | volume |
+
+## Sound shaping (TWEAK mode)
+
+Press SEQ until the screen says TWEAK. It shows the selected voice's
+parameters, four to a page, each labelled with the encoder that turns
+it (**SELECT / ALGO / PRESET / K1**). **K2** moves between pages,
+**K3** chooses the voice, **K4** cycles the kit. Piano keys audition
+voices as in LIVE; turning a parameter previews the voice while
+stopped. Parameters are saved per voice with SAVE (synth and sampled
+shaping are stored separately).
+
+Synth voices have their own sets: kick LEVEL/PITCH/DECAY/CLICK;
+toms LEVEL/PITCH/DECAY/TONE (pitch glide); snare LEVEL/DECAY/
+PITCH/SNAP/BODY/BRIGHT; hats LEVEL/DECAY/BRIGHT; crash LEVEL/
+DECAY/BRIGHT/METAL; ride LEVEL/DECAY/PING/STICK; extra LEVEL/
+PITCH/DECAY/WAVE. Sampled voices get LEVEL, PITCH (±12 semitones),
+ENV (decay gate; 100 = unshaped) and TONE (brightness).
 
 MIDI in: GM drum notes (36 kick … 51 ride) and chromatic F3–C4 as pads.
 Pad hits go out as GM drum notes. USB audio: the mix is recordable

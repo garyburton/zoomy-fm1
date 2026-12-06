@@ -5,7 +5,7 @@
   "author": "Gary Burton",
   "license": "MPL-2.0",
   "tagline": "Zoom RhythmTrak RT-223 drum machine for the M-VAVE FM-1",
-  "description": "A pocket RT-223-style drum machine for the FM-1: 10 voices (kick, snare, hats, toms, crash, ride), a 16-step sequencer with the Zoomy web app's starter patterns, tap tempo and swing. Synthesized by default; load your own Zoomy sample pack over USB for the RT-223's 70 sampled factory kits.",
+  "description": "A pocket RT-223-style drum machine for the FM-1: 10 voices (kick, snare, hats, toms, crash, ride), a 16-step sequencer with the Zoomy web app's starter patterns, tap tempo, swing and per-voice sound shaping. Synthesized by default; load your own Zoomy sample pack over USB for the RT-223's 70 sampled factory kits.",
   "tags": ["drum-machine", "sequencer"],
   "install": "https://garyburton.github.io/zoomy-fm1/install/",
   "site": "https://garyburton.github.io/zoomy-fm1/",

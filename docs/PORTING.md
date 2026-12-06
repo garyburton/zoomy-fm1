@@ -69,7 +69,7 @@ web per-voice dB volumes with headroom; the mix clamps at ±1.
 | FUNCTION (randomize) | **EDIT** button |
 | BANK (prev/next pattern) | ALGO encoder (web already adapted BANK; FM‑1 has a real pattern cycler) |
 | — (no web equivalent) | **K1** selected voice, **K2** swing, **K3** rotate voice, **K4** rotate pattern, **GLO** clear, **SEQ** LIVE↔GRID, **SAVE** stores pattern+settings (lit while unsaved) |
-| LCD (amber) | fm1-base canvas UI in RT‑223 amber: BPM big, beat, pattern name, kit/swing/voice footer |
+| LCD (amber) | fm1-base canvas UI on an amber backlit ground (`LCD_BG`, black text): BPM big, beat, pattern name, kit/swing/voice footer — the RT-223's amber LCD look |
 
 Unassigned buttons (FX, SEL, ENV, LFO, ARP, REC, OCT±) only announce
 themselves — no fake controls. REC-at-power-on stays the platform
@@ -86,6 +86,25 @@ functions (no encoder "push" exists to map).
   toms, 49 crash, 51 ride, 39 extra) plus chromatic F3… pad playing.
   MIDI out: pad hits send the GM note. Sequencer MIDI-out and MIDI
   clock sync are phase 2.
+
+## Sound shaping (TWEAK mode)
+
+- **Modes:** SEQ cycles LIVE → GRID → TWEAK. TWEAK shows the selected
+  voice's parameters four to a page, labelled by encoder
+  (SELECT/ALGO/PRESET/K1); K2 pages, K3 selects voice, K4 cycles kit;
+  piano keys audition as in LIVE and a stopped-sequencer param turn
+  previews the voice.
+- **Param sets** (in `zoomy_core.c`): synth voices differ per voice —
+  kick LEVEL/PITCH/DECAY/CLICK, toms LEVEL/PITCH/DECAY/TONE (glide),
+  snare LEVEL/DECAY/PITCH/SNAP/BODY/BRIGHT, hats LEVEL/DECAY/BRIGHT,
+  crash LEVEL/DECAY/BRIGHT/METAL, ride LEVEL/DECAY/PING/STICK,
+  extra LEVEL/PITCH/DECAY/WAVE. Sampled voices: LEVEL/PITCH (±12 st)/
+  ENV (gate decay)/TONE (lowpass). **Slot indices are load-bearing** —
+  trigger/tick code reads them by position.
+- **Persistence:** settings magic `ZM02` stores both param arrays
+  per voice beside the pattern; a `ZM01` record loads defaults.
+- **Display:** amber LCD palette (`LCD_BG`/`LCD_CARD`/`LCD_INK`/
+  `LCD_DIM`/`LCD_CELL` in `app.c`) — black text on amber throughout.
 
 ## Milestones
 
@@ -117,6 +136,10 @@ functions (no encoder "push" exists to map).
   Chromium (load, reload, and browser-restart persistence). The
   0.4 click fix (ADPCM encoder bug) and synth-brightness retune are
   covered by DC/end-step/brightness regression tests.
+- [x] **M5** Sound shaping: per-voice params (synth sets + sampled
+  LEVEL/PITCH/ENV/TONE), TWEAK page UI with preview, ZM02 settings
+  persistence, amber LCD palette. Verified by 947 host checks and
+  emu screenshots (GRID + TWEAK pages, knob turn 100→102).
 - [ ] **M4** Musical phase 2: sequencer MIDI out + clock in/out,
   Bluetooth MIDI (`ble = true` + `OBJ_BLE`), song mode (chain the
   patterns), per-voice tuning page.
