@@ -1,0 +1,101 @@
+# Zoomy in the host simulator: base/tools/build.py app --host, then
+#   app/build/host/zoomy_host app/tests/basic.txt app/build/host
+# Defaults on boot: Rock starter (112 BPM), GRID mode, kick selected.
+wait 600
+shot boot.png
+expect bpm 112
+expect preset 0
+expect mode 1
+expect playing 0
+# transport: PLAY runs the sequencer, steps advance (112 BPM 16th = 134 ms)
+tap PLAY
+wait 60
+expect playing 1
+wait 500
+expect step >2
+expect step <8
+shot playing.png
+tap PLAY
+wait 40
+expect playing 0
+# LIVE mode: SEQ toggles, the first piano keys audition voices by pad number
+tap SEQ
+wait 30
+expect mode 0
+key 0 down
+wait 60
+expect lastvoice 0
+key 0 up
+wait 40
+key 4 down
+wait 60
+expect lastvoice 4
+key 4 up
+wait 40
+wav pad.wav
+wait 120
+wavstop
+expect peak_db_min -40
+# GRID mode: K1 selects a voice, a white key toggles its step 1
+tap SEQ
+wait 30
+expect mode 1
+turn K1 1 10
+wait 30
+expect voice 1
+expect selbit0 0
+key 0 down
+wait 60
+expect selbit0 1
+key 0 up
+wait 40
+expect preset -1
+# SELECT encoder is the tempo; ALGO cycles the starter patterns
+# (from custom, the first ALGO detent lands on preset 0, the second on 1)
+turn SELECT 8 10
+wait 30
+expect bpm 120
+turn ALGO 2 10
+wait 200
+expect preset 1
+expect bpm 98
+# PRESET encoder cycles the synth kit; K2 is swing in 5% steps
+turn PRESET 1 10
+wait 30
+expect kit 1
+turn K2 2 10
+wait 200
+expect swing 10
+# EDIT randomizes (the web FUNCTION), GLO clears; both mark the pattern custom
+tap EDIT
+wait 30
+expect preset -1
+tap GLO
+wait 30
+expect selbit0 0
+# SAVE persists across a reboot
+turn SELECT 22 10
+wait 300
+expect bpm 120
+tap SAVE
+wait 60
+expect dirty 0
+expect store_writes 1
+reboot
+wait 800
+expect bpm 120
+expect kit 1
+expect swing 10
+expect preset -1
+expect mode 1
+# MIDI in: GM kick on note 36, chromatic pad note F3+1 = tom1
+midi 90 24 64
+wait 40
+expect lastvoice 0
+midi 90 36 64
+wait 40
+expect lastvoice 1
+# the screen reader hears the state
+listen
+wait 120
+said ZOOMY. TEMPO

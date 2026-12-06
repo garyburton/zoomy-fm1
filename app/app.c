@@ -1,0 +1,669 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 the Zoomy FM-1 contributors */
+/* Zoomy for the FM-1: the RT-223-style drum machine from the Zoomy web
+ * app (../zoomy), on fm1-base. Part of the unity build (device/unity.c,
+ * host/plat_host.c), after the platform: gfx.c and announce.c are in scope.
+ *
+ * Panel mapping (the FM-1 has piano keys, not RT-223 pads):
+ *   PLAY            run / stop the 16-step sequencer
+ *   SEQ             LIVE <-> GRID mode
+ *   LIVE: keys F3.. (first 10) audition the 10 voices, velocity-sensitive
+ *   GRID: white keys 1-16 toggle that step for the selected voice,
+ *         turning a step on auditions it
+ *   SELECT encoder  tempo (BPM 40-250, the RT-223 range)
+ *   ALGO encoder    starter pattern (Rock / Funk / Electro)
+ *   PRESET encoder  synth kit variation (Studio / Rock / Electro / Jazz)
+ *   K1              selected voice (the GRID row)
+ *   K2              swing 0-50%
+ *   K3 / K4         rotate the selected voice / the whole pattern one step
+ *   EDIT            randomize (the web app's FUNCTION adaptation)
+ *   GLO             clear the pattern
+ *   HOME            tap tempo
+ *   SAVE            store pattern + settings to flash (lit while unsaved)
+ *   MASTER pot      master volume (the platform render gain)
+ * The other buttons (FX LVL LFO ARP REC OCT- OCT+) only announce
+ * themselves for now; nothing fake is wired to them. REC held at
+ * power-on remains the platform's update-mode key.
+ *
+ * The DSP and sequencer are in zoomy_core.c (pure C, host-tested);
+ * this file is the platform glue: input, screen, storage, MIDI. */
+/* no <string.h> on the device toolchain: plat.h's world declares strcmp/memcpy */
+#include "fastmath.h"
+#include "zoomy_core.h"
+#include "zoomy_core.c"
+
+#define SET_MAGIC 0x5A4D3031u            /* "ZM01" */
+typedef struct {
+    uint32_t magic;
+    uint16_t bpm;
+    uint16_t swing;
+    uint8_t kit;
+    int8_t preset;                       /* -1 = custom pattern */
+    uint8_t sel_voice;
+    uint8_t mode;                        /* 0 live, 1 grid */
+    uint8_t rsv[2];
+    uint16_t pattern[Z_NVOICE];
+} settings_t;
+static settings_t set;
+static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
+
+static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ",
+                                         "PLAY", "REC", "OCT-", "OCT+"};
+static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"};
+static const char *const KIT_NAME[Z_KIT_COUNT] = {"STUDIO", "ROCK", "ELECTRO", "JAZZ"};
+/* short row labels in DISPLAY_ORDER (kick, snare, chat, ohat, toms...) */
+static const char *const ROW_NAME[Z_NVOICE] = {"KCK", "SNR", "CHT", "OHT", "TM1",
+                                               "TM2", "TM3", "CRSH", "RDE", "EXT"};
+/* GM drum-map note per voice index (for MIDI out on pad hits) */
+static const uint8_t VOICE_NOTE[Z_NVOICE] = {36, 50, 38, 48, 42, 45, 46, 49, 56, 51};
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* ------------------------------------------------------------- triggers --- */
+/* pad hits from the main loop are queued and consumed at the top of the
+ * next audio block, so z_trigger() itself only ever runs in the audio
+ * interrupt (MIDI in is read there too). One slot per voice: a fast
+ * retrigger before the block boundary keeps the latest velocity. */
+static volatile uint8_t pend_mask;
+static volatile float pend_vel[Z_NVOICE];
+static volatile int last_voice = -1;     /* most recent trigger, for the screen/tests */
+static float gain_now;
+
+static void queue_trigger(int voice, float velocity)
+{
+    if (voice < 0 || voice >= Z_NVOICE)
+        return;
+    pend_vel[voice] = velocity;
+    pend_mask |= (uint8_t)(1u << voice);
+}
+
+static void midi_in(void)                /* audio interrupt: packets that came in */
+{
+    uint32_t pkt;
+    int port;
+    while (plat_midi_in(&pkt, &port)) {
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
+        if ((st & 0xF0u) == 0x90u && d2) {
+            int voice = -1;
+            if (d1 >= 53u && d1 <= 62u)           /* chromatic pad keyboard F3.. */
+                voice = (int)d1 - 53;
+            else switch (d1) {                    /* GM drum map subset */
+            case 35: case 36: voice = Z_KICK; break;
+            case 38: voice = Z_SNARE; break;
+            case 39: voice = Z_EXTRA1; break;
+            case 42: voice = Z_CLOSED_HAT; break;
+            case 46: voice = Z_OPEN_HAT; break;
+            case 45: voice = Z_TOM3; break;
+            case 48: voice = Z_TOM2; break;
+            case 50: voice = Z_TOM1; break;
+            case 49: voice = Z_CRASH; break;
+            case 51: voice = Z_RIDE; break;
+            default: break;
+            }
+            if (voice >= 0) {
+                z_trigger(voice, (float)d2 / 127.0f);
+                last_voice = voice;
+            }
+        }
+    }
+}
+
+void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
+{
+    uint32_t i;
+    float gain = (float)master_q12 / 4096.0f * 8300000.0f;   /* MASTER, read once a block */
+    int v;
+    midi_in();
+    if (pend_mask) {
+        uint8_t m = pend_mask;
+        pend_mask = 0;
+        for (v = 0; v < Z_NVOICE; v++) {
+            if (m & (1u << v)) {
+                z_trigger(v, pend_vel[v]);
+                last_voice = v;
+            }
+        }
+    }
+    for (i = 0; i < n; i++) {
+        float s;
+        gain_now += (gain - gain_now) * 0.004f;              /* ~5 ms: MASTER turns don't click */
+        s = z_render_one() * gain_now;
+        lr[2 * i] = (int32_t)s;
+        lr[2 * i + 1] = (int32_t)s;
+    }
+}
+
+void app_panic(void)
+{
+    z_set_playing(0);
+    z_silence();
+    pend_mask = 0;
+    gain_now = 0.0f;
+}
+
+/* --------------------------------------------------------------- settings --- */
+static struct {
+    char msg[2][24];
+    uint32_t msg_until;
+    uint32_t keys, btn;
+    uint8_t vel[NKEYS];
+    int32_t last_key;
+    uint8_t redraw;
+    int32_t preset;                      /* -1 custom */
+    uint8_t sel_voice;
+    uint8_t mode;                        /* 0 live, 1 grid */
+    uint32_t tap_t[4];
+    uint32_t tap_n;                      /* taps held in tap_t (ring) */
+    uint32_t turned_at[NE];
+} ui;
+
+static void settings_defaults(void)
+{
+    int i;
+    set.magic = SET_MAGIC;
+    set.bpm = (uint16_t)Z_PRESET_BPM[0];
+    set.swing = 0;
+    set.kit = 0;
+    set.preset = 0;
+    set.sel_voice = Z_KICK;
+    set.mode = 1;                        /* open on the grid: that is the instrument */
+    for (i = 0; i < Z_NVOICE; i++)
+        set.pattern[i] = Z_PRESET_MASKS[0][i];
+}
+
+static void settings_load(void)
+{
+    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC
+        || set.bpm < Z_BPM_MIN || set.bpm > Z_BPM_MAX || set.kit >= Z_KIT_COUNT
+        || set.sel_voice >= Z_NVOICE || set.mode > 1u || set.swing > 50u
+        || set.preset < -1 || set.preset >= (int)Z_PRESET_COUNT)
+        settings_defaults();
+}
+
+static void settings_apply(void)         /* saved settings -> the core + UI */
+{
+    z_pattern_set(set.pattern);
+    z_set_bpm(set.bpm);
+    z_set_kit(set.kit);
+    z_set_swing(set.swing);
+    ui.preset = set.preset;
+    ui.sel_voice = set.sel_voice;
+    ui.mode = set.mode;
+    set_dirty = 0;
+}
+
+static void settings_grab_save(void)     /* core + UI -> the store, and save it */
+{
+    int i;
+    set.magic = SET_MAGIC;
+    set.bpm = (uint16_t)z_bpm();
+    set.swing = (uint16_t)z_swing();
+    set.kit = (uint8_t)z_kit();
+    set.preset = (int8_t)ui.preset;
+    set.sel_voice = ui.sel_voice;
+    set.mode = ui.mode;
+    for (i = 0; i < Z_NVOICE; i++)
+        set.pattern[i] = z_pattern()[i];
+    if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
+        set_dirty = 0;
+        app_say("SAVED", "");
+    } else {
+        app_say("SAVE", "FAILED");
+    }
+}
+
+void app_init(void)
+{
+#ifdef PLAT_HOST
+    z_init(44100.0f, 0x5EEDu);
+#else
+    z_init(44117.65f, 0x5EEDu);          /* the FM-1's actual crystal rate */
+#endif
+    settings_load();
+    settings_apply();
+}
+
+/* --------------------------------------------------------------------- UI --- */
+static void text_cat(char *d, const char *s)
+{
+    while (*d)
+        d++;
+    while (*s)
+        *d++ = *s++;
+    *d = 0;
+}
+
+static void int_text(int32_t v, char *b)     /* signed, no padding */
+{
+    char t[12];
+    int n = 0;
+    uint32_t u = (uint32_t)(v < 0 ? -v : v);
+    do
+        t[n++] = (char)('0' + u % 10u);
+    while ((u /= 10u) && n < 11);
+    if (v < 0)
+        *b++ = '-';
+    while (n)
+        *b++ = t[--n];
+    *b = 0;
+}
+
+void app_say(const char *a, const char *b)
+{
+    uint32_t i;
+    char t[64];
+    for (i = 0; i < 23u && a && a[i]; i++)
+        ui.msg[0][i] = a[i];
+    ui.msg[0][i] = 0;
+    for (i = 0; i < 23u && b && b[i]; i++)
+        ui.msg[1][i] = b[i];
+    ui.msg[1][i] = 0;
+    ui.msg_until = plat_ms() + 1300u;
+    ui.redraw = 1;
+    if (ann_on()) {
+        t[0] = 0;
+        text_cat(t, "ZOOMY. ");
+        text_cat(t, ui.msg[0]);
+        if (ui.msg[1][0]) {
+            text_cat(t, " ");
+            text_cat(t, ui.msg[1]);
+        }
+        ann_say(t, 0, ANN_NOW);
+    }
+}
+
+static void mark_custom(void)            /* the pattern no longer matches a preset */
+{
+    ui.preset = -1;
+    set_dirty = 1;
+    ui.redraw = 1;
+}
+
+static void pad_hit(int voice, float velocity)
+{
+    char t[12];
+    queue_trigger(voice, velocity);
+    last_voice = voice;
+    ui.redraw = 1;
+    /* out over USB-MIDI as the GM drum note, as the web pads send keys 0-9 */
+    plat_midi_send(0x09u | 0x90u << 8 | (uint32_t)VOICE_NOTE[voice] << 16
+                   | (uint32_t)(velocity * 127.0f) << 24, TO_USB | TO_BLE);
+    (void)t;
+}
+
+static void rotate_bits(uint16_t *bits, int32_t detents)
+{
+    while (detents > 0) {
+        *bits = (uint16_t)((*bits << 1) | (*bits >> 15));
+        detents--;
+    }
+    while (detents < 0) {
+        *bits = (uint16_t)((*bits >> 1) | (*bits << 15));
+        detents++;
+    }
+}
+
+/* HOME: tap tempo, as the web TEMPO button (windows of 2 s, averaged) */
+static void tap_tempo(void)
+{
+    uint32_t now = plat_ms();
+    uint32_t i, n = 0, oldest = 0, span;
+    int32_t bpm;
+    for (i = 0; i < 4u; i++) {
+        if (ui.tap_t[i] && now - ui.tap_t[i] < 2000u) {
+            n++;
+            if (!oldest || ui.tap_t[i] < oldest)
+                oldest = ui.tap_t[i];
+        }
+    }
+    ui.tap_t[ui.tap_n & 3u] = now;
+    ui.tap_n++;
+    if (n < 1u || !oldest)
+        return;                          /* need one earlier tap in the window */
+    span = now - oldest;
+    /* n intervals from oldest to now; 32-bit only (no __udivdi3 on
+     * this CPU): 60000*4 fits easily, span >= 1 here */
+    bpm = (int32_t)(60000u * n / (span + 1u));
+    bpm = clampi(bpm, Z_BPM_MIN, Z_BPM_MAX);
+    z_set_bpm(bpm);
+    set_dirty = 1;
+    ui.redraw = 1;
+}
+
+static void input(void)
+{
+    static const uint8_t WK[16] = PLAT_WHITE_KEYS;
+    uint32_t keys, btn = plat_buttons(), k;
+    int32_t e;
+    touch_poll();
+    keys = touch_keys();
+    for (k = 0; k < NKEYS; k++) {
+        uint32_t bit = 1u << k;
+        if ((keys & bit) && !(ui.keys & bit)) {
+            uint32_t v = touch_vel(k);
+            ui.vel[k] = (uint8_t)v;
+            ui.last_key = (int32_t)k;
+            if (ui.mode == 0) {                          /* LIVE: first 10 keys are the pads */
+                if (k < (uint32_t)Z_NVOICE)
+                    pad_hit((int)k, (float)v / 127.0f);
+            } else {                                   /* GRID: white keys toggle steps */
+                int s;
+                for (s = 0; s < 16; s++) {
+                    if (WK[s] == k) {
+                        int on;
+                        z_toggle(ui.sel_voice, s);
+                        on = (z_pattern()[ui.sel_voice] & (1u << s)) != 0;
+                        mark_custom();
+                        if (on)
+                            pad_hit(ui.sel_voice, (float)v / 127.0f);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    for (k = 0; k < NB; k++) {
+        uint32_t bit = 1u << k;
+        if (!(btn & bit) || (ui.btn & bit))
+            continue;
+        switch ((int)k) {
+        case B_PLAY: {
+            int on = !z_playing();
+            z_set_playing(on);
+            app_say(on ? "PLAYING" : "STOPPED", "");
+            ui.redraw = 1;
+            break;
+        }
+        case B_SEQ:
+            ui.mode = ui.mode ? 0 : 1;
+            set_dirty = 1;
+            app_say(ui.mode ? "GRID" : "LIVE", "");
+            ui.redraw = 1;
+            break;
+        case B_HOME:
+            tap_tempo();
+            app_say("TEMPO", "");
+            break;
+        case B_EDIT:
+            z_randomize(plat_ms() ^ 0x9E3779B9u ^ (uint32_t)(z_current_step() + 1));
+            mark_custom();
+            app_say("RANDOM", "PATTERN");
+            break;
+        case B_GLO:
+            z_clear();
+            mark_custom();
+            app_say("CLEARED", "");
+            break;
+        case B_SAVE:
+            settings_grab_save();
+            ui.redraw = 1;
+            break;
+        default:
+            app_say("BUTTON", BTN_NAME[k]);
+            break;
+        }
+    }
+    for (k = 0; k < NE; k++) {
+        char t[12];
+        if ((e = plat_enc((int)k)) == 0)
+            continue;
+        ui.turned_at[k] = plat_ms();
+        ui.redraw = 1;
+        switch ((int)k) {
+        case EN_SELECT: {                              /* tempo */
+            int bpm = clampi(z_bpm() + (int)e, Z_BPM_MIN, Z_BPM_MAX);
+            z_set_bpm(bpm);
+            set_dirty = 1;
+            int_text(bpm, t);
+            app_say("TEMPO", t);
+            break;
+        }
+        case EN_ALGO: {                                /* preset */
+            int cur = ui.preset < 0 ? (e > 0 ? -1 : 0) : ui.preset;
+            int next = (int)(((cur + e) % (int)Z_PRESET_COUNT + (int)Z_PRESET_COUNT) % (int)Z_PRESET_COUNT);
+            z_load_preset(next);
+            ui.preset = next;
+            set_dirty = 1;
+            app_say("PATTERN", Z_PRESET_NAMES[next]);
+            break;
+        }
+        case EN_PRESET: {                              /* kit variation */
+            int kit = z_kit() + (int)e;
+            kit = ((kit % Z_KIT_COUNT) + Z_KIT_COUNT) % Z_KIT_COUNT;
+            z_set_kit(kit);
+            set_dirty = 1;
+            app_say("KIT", KIT_NAME[kit]);
+            break;
+        }
+        case EN_K1: {                                  /* selected voice */
+            int v = (int)ui.sel_voice + (int)e;
+            v = ((v % Z_NVOICE) + Z_NVOICE) % Z_NVOICE;
+            ui.sel_voice = (uint8_t)v;
+            set_dirty = 1;
+            app_say("VOICE", Z_VOICE_NAMES[v]);
+            break;
+        }
+        case EN_K2: {                                  /* swing */
+            int sw = clampi(z_swing() + (int)e * 5, 0, 50);
+            z_set_swing(sw);
+            set_dirty = 1;
+            int_text(sw, t);
+            app_say("SWING", t);
+            break;
+        }
+        case EN_K3: {                                  /* rotate selected voice */
+            uint16_t bits[Z_NVOICE];
+            memcpy(bits, z_pattern(), sizeof bits);
+            rotate_bits(&bits[ui.sel_voice], e);
+            z_pattern_set(bits);
+            mark_custom();
+            app_say("SHIFT", Z_VOICE_NAMES[ui.sel_voice]);
+            break;
+        }
+        case EN_K4: {                                  /* rotate everything */
+            uint16_t bits[Z_NVOICE];
+            int i;
+            memcpy(bits, z_pattern(), sizeof bits);
+            for (i = 0; i < Z_NVOICE; i++)
+                rotate_bits(&bits[i], e);
+            z_pattern_set(bits);
+            mark_custom();
+            app_say("SHIFT", "ALL");
+            break;
+        }
+        default: {
+            int_text(e, t);
+            app_say(ENC_NAME[k], t);
+            break;
+        }
+        }
+    }
+    if (keys != ui.keys || btn != ui.btn)
+        ui.redraw = 1;
+    ui.keys = keys;
+    ui.btn = btn;
+    plat_glow(1);
+    {
+        uint32_t led_keys = keys;
+        int s;
+        if (ui.mode == 1) {                            /* light the selected voice's steps */
+            led_keys = 0;
+            for (s = 0; s < 16; s++)
+                if (z_pattern()[ui.sel_voice] & (1u << s))
+                    led_keys |= 1u << WK[s];
+            led_keys |= keys & (1u << 26);             /* keep the last key lit too */
+        }
+        plat_leds(btn | (set_dirty ? 1u << B_SAVE : 0u) | (z_playing() ? 1u << B_PLAY : 0u), led_keys);
+    }
+}
+
+void app_input_only(void) { input(); }
+
+static void speak(void)
+{
+    char t[128], n[16];
+    if (ann_on() && ann_where()) {
+        t[0] = 0;
+        text_cat(t, "ZOOMY. TEMPO ");
+        int_text(z_bpm(), n);
+        text_cat(t, n);
+        text_cat(t, ". PATTERN ");
+        text_cat(t, ui.preset >= 0 ? Z_PRESET_NAMES[ui.preset] : "CUSTOM");
+        text_cat(t, ". KIT ");
+        text_cat(t, KIT_NAME[z_kit()]);
+        text_cat(t, ". ");
+        text_cat(t, ui.mode ? "GRID" : "LIVE");
+        text_cat(t, ". VOICE ");
+        text_cat(t, Z_VOICE_NAMES[ui.sel_voice]);
+        text_cat(t, ". ");
+        text_cat(t, z_playing() ? "PLAYING" : "STOPPED");
+        ann_say(t, 0, ANN_NOW);
+    }
+    ann_tick(plat_ms());
+}
+
+static void draw(void)
+{
+    char t[24];
+    int32_t row, s, step = z_current_step();
+    uint32_t now = plat_ms(), pct = plat_master() * 100u / 4096u;
+    /* header: name + message, pattern, big tempo */
+    cv_begin(240, 36, C_BLACK);
+    if (now < ui.msg_until) {
+        int32_t x = cv_text(8, 6, &FONT_B, ui.msg[0], C_WHITE);
+        cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
+    } else {
+        int32_t x = cv_text(8, 6, &FONT_B, APP_NAME, C_WHITE);
+        x = cv_text(x + 8, 4, &FONT_XS, ui.mode ? "GRID" : "LIVE", ui.mode ? C_HI : C_GRAY);
+        (void)x;
+        if (z_playing() && step >= 0) {
+            int_text(step / 4 + 1, t);
+            cv_text(8, 22, &FONT_XS, "BEAT ", C_GRAY);
+            cv_text(40, 22, &FONT_XS, t, C_HI);
+        }
+        cv_text(120, 22, &FONT_XS, "PATTERN", C_GRAY);
+        cv_text(168, 22, &FONT_XS, ui.preset >= 0 ? Z_PRESET_NAMES[ui.preset] : "CUSTOM", C_WHITE);
+    }
+    int_text(z_bpm(), t);
+    {
+        int32_t x = 232 - text_w(&FONT_B, t);
+        cv_text(x, 4, &FONT_B, t, C_HI);
+        cv_text(x - 34, 22, &FONT_XS, "BPM", C_GRAY);
+    }
+    cv_blit(0, 0);
+    /* the step grid: 10 rows (musical order) x 16 steps */
+    cv_begin(240, 156, C_BLACK);
+    for (row = 0; row < Z_NVOICE; row++) {
+        int v = Z_DISPLAY_ORDER[row];
+        int32_t y = 4 + row * 15;
+        int sel = (v == ui.sel_voice);
+        char lab[8];
+        lab[0] = (char)('0' + Z_VOICE_PAD[v]);
+        lab[1] = ' ';
+        lab[2] = 0;
+        text_cat(lab, ROW_NAME[row]);
+        cv_text(4, y + 2, &FONT_XS, lab, sel ? C_HI : C_GRAY);
+        for (s = 0; s < 16; s++) {
+            int32_t x = 52 + s * 11;
+            int on = (z_pattern()[v] & (1u << s)) != 0;
+            int cur = z_playing() && s == step;
+            if (cur)
+                cv_rect(x - 1, y - 1, 10, 12, C_WHITE);
+            cv_rect(x, y, 8, 10, on ? C_HI : C_DIM);
+            if (s % 4 == 0 && !on)
+                cv_rect(x, y, 8, 2, C_LINE);
+        }
+    }
+    cv_blit(0, 40);
+    /* footer: kit, swing, selection, volume, hints */
+    cv_begin(240, 44, C_BLACK);
+    cv_text(4, 2, &FONT_XS, "KIT", C_GRAY);
+    cv_text(28, 2, &FONT_XS, KIT_NAME[z_kit()], C_WHITE);
+    cv_text(96, 2, &FONT_XS, "SWING", C_GRAY);
+    int_text(z_swing(), t);
+    text_cat(t, "%");
+    cv_text(132, 2, &FONT_XS, t, C_HI);
+    cv_text(4, 16, &FONT_XS, "VOICE", C_GRAY);
+    cv_text(40, 16, &FONT_XS, Z_VOICE_NAMES[ui.sel_voice], C_HI);
+    cv_text(150, 16, &FONT_XS, "VOL", C_GRAY);
+    int_text((int32_t)pct, t);
+    text_cat(t, "%");
+    cv_text(180, 16, &FONT_XS, t, C_WHITE);
+    cv_text(4, 32, &FONT_XS,
+            ui.mode ? "KEYS=STEPS  K1=VOICE" : "KEYS=PADS  SEQ=GRID",
+            C_DIM);
+    cv_blit(0, 196);
+}
+
+
+void app_ui_init(void)
+{
+    touch_on(1);                             /* velocity and pressure: the pads' readings on */
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.redraw = 1;
+}
+
+void app_frame(void)
+{
+    static int32_t last_step = -2;
+    uint32_t now = plat_ms();
+    int32_t step;
+    input();
+    speak();
+    step = z_current_step();
+    if (step != last_step) {
+        last_step = step;
+        ui.redraw = 1;
+    }
+    if (ui.msg_until && now >= ui.msg_until) {
+        ui.msg_until = 0;
+        ui.redraw = 1;
+    }
+    (void)now;
+    if (ui.redraw) {
+        ui.redraw = 0;
+        draw();
+    }
+}
+
+/* ------------------------------------------------------------ companion --- */
+int app_file_busy(void) { return z_playing(); }   /* a file may come at any time: refuse while playing */
+void app_file_changed(uint32_t obj)
+{
+    if (obj != OBJ_SETTINGS)
+        return;
+    settings_load();
+    settings_apply();
+    ui.redraw = 1;
+}
+
+#ifdef PLAT_HOST
+int app_expect(const char *what, int *got)
+{
+    if (!strcmp(what, "bpm"))
+        *got = z_bpm();
+    else if (!strcmp(what, "playing"))
+        *got = z_playing();
+    else if (!strcmp(what, "step"))
+        *got = z_current_step();
+    else if (!strcmp(what, "kit"))
+        *got = z_kit();
+    else if (!strcmp(what, "voice"))
+        *got = ui.sel_voice;
+    else if (!strcmp(what, "preset"))
+        *got = ui.preset;
+    else if (!strcmp(what, "mode"))
+        *got = ui.mode;
+    else if (!strcmp(what, "swing"))
+        *got = z_swing();
+    else if (!strcmp(what, "lastvoice"))
+        *got = last_voice;
+    else if (!strcmp(what, "dirty"))
+        *got = set_dirty;
+    else if (!strcmp(what, "selbit0"))       /* step 0 of the selected voice */
+        *got = (z_pattern()[ui.sel_voice] & 1u) != 0;
+    else
+        return 0;
+    return 1;
+}
+#endif

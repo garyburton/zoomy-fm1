@@ -1,0 +1,102 @@
+# Porting Zoomy (web) → Zoomy FM-1
+
+Zoomy (`../zoomy`) is a Next.js/Tone.js recreation of the Zoom
+RhythmTrak RT-223. This firmware is a ground-up C port of its musical
+content — not a transliteration of TypeScript. What carries over, what
+changes shape, and what is deliberately deferred:
+
+## Voice mapping (Tone.js → C DSP, in `app/zoomy_core.c`)
+
+| Voice (pad) | Web (tone-engine.ts) | FM-1 v1 |
+|---|---|---|
+| Kick (0) | MembraneSynth C1, pitchDecay .03, 6 oct | sine, pitch glide 120→47 Hz ~30 ms, exp decay τ≈110 ms |
+| Tom 1 (1) | MembraneSynth D2 | sine 82→73 Hz, τ≈90 ms |
+| Snare (2) | NoiseSynth → 1800 Hz bandpass | HP+LP noise + 190 Hz body sine |
+| Tom 2 (3) | MembraneSynth B1 | sine 69→62 Hz, τ≈100 ms |
+| Closed hat (4) | NoiseSynth → 7500 Hz HP (MetalSynth avoided: cost) | HP noise, τ≈18 ms; **chokes open hat** |
+| Tom 3 (5) | MembraneSynth G1 | sine 58→49 Hz, τ≈120 ms |
+| Open hat (6) | same, longer env | HP noise, τ≈90 ms |
+| Crash (7) | MetalSynth (6 FM osc) | HP noise + 2 detuned squares (cheap stand-in) |
+| Extra 1 (8) | square blip A5 (placeholder) | square 880 Hz, τ≈40 ms (same placeholder) |
+| Ride (9) | FMSynth bell, harmonicity 8, idx 12 | 2-op FM, carrier 784 Hz, mod 8×, index decays with env |
+
+Tone ADSR stages become one exponential τ per voice. Gains follow the
+web per-voice dB volumes with headroom; the mix clamps at ±1.
+
+## Sequencer, patterns, kits
+
+- **Pattern**: 10 voices × 16 steps as `uint16_t` masks — the web
+  app's `Record<VoiceId, boolean[16]>` flattened. Starter presets
+  (Rock 112 BPM, Funk 98, Electro 126) are **generated** from
+  `../zoomy/src/lib/patterns.ts` by `tools/gen_patterns.py` into
+  `app/zoomy_presets.h`; the core test round-trips them to the exact
+  web strings.
+- **Randomize**: zoomy's `randomPattern()` rules ported (snare anchors
+  on steps 5/13, sparse kick, 8th-note hats, tom fill, crash on 1),
+  with an xorshift32 RNG instead of `Math.random` — same musical
+  rules, not hit-for-hit identical patterns.
+- **Tempo**: 40–250 BPM (RT-223 range), 16ths; duration from the
+  actual crystal rate (44,117.65 Hz). Swing (0–50%) extends even
+  16ths/shortens odd, bar length unchanged. Tap tempo on HOME.
+- **Kits v1 = synth variations** (Studio/Rock/Electro/Jazz: decay ×,
+  pitch ×, hat brightness, snare gain). The web app's sampled kits
+  (RT‑234 proxy samples, user-uploaded packs → 70 "factory" kits)
+  **do not port yet**: the RT‑234 pack's licence forbids distributing
+  its samples in software (zoomy keeps that folder gitignored), and
+  the FM‑1 has 1 MiB of flash (~580 KB app slot). Phase 2 options,
+  in order: (1) render our *own* kit samples (e.g. synthesized
+  offline) into the fm1-base `resources` region or ADPCM data area;
+  (2) companion/USB file transfer of user samples (`plat_file_*`,
+  `backup = true`); (3) the m-card microSD mod.
+
+## UI mapping (web → FM-1 panel, see `app/app.c` header)
+
+| Web control | FM-1 |
+|---|---|
+| PLAY/STOP buttons | **PLAY** button |
+| Step grid (click steps) | **GRID mode**: white keys toggle steps 1–16 of the selected voice; the 10×16 grid is drawn on the 240×240 screen (the web grid, shrunk) |
+| Pads 0–9 / keyboard 0–9 | **LIVE mode**: first 10 piano keys audition voices by pad number, velocity from `APP_TOUCH` (the RT‑223 pads are velocity-sensitive) |
+| +/− tempo, tap TEMPO | **SELECT** encoder (BPM), **HOME** button (tap) |
+| Pattern selector | **ALGO** encoder cycles Rock/Funk/Electro; editing makes it CUSTOM |
+| SOUND KIT selector | **PRESET** encoder cycles synth kits |
+| FUNCTION (randomize) | **EDIT** button |
+| BANK (prev/next pattern) | ALGO encoder (web already adapted BANK; FM‑1 has a real pattern cycler) |
+| — (no web equivalent) | **K1** selected voice, **K2** swing, **K3** rotate voice, **K4** rotate pattern, **GLO** clear, **SEQ** LIVE↔GRID, **SAVE** stores pattern+settings (lit while unsaved) |
+| LCD (amber) | fm1-base canvas UI in RT‑223 amber: BPM big, beat, pattern name, kit/swing/voice footer |
+
+Unassigned buttons (FX, SEL, ENV, LFO, ARP, REC, OCT±) only announce
+themselves — no fake controls. REC-at-power-on stays the platform
+update key. Encoders are turn-only on this hardware, hence turn-based
+functions (no encoder "push" exists to map).
+
+## Storage & MIDI
+
+- Settings record (magic `ZM01`): BPM, swing, kit, preset index,
+  selected voice, mode, and the pattern masks. Saved with SAVE
+  (and downloadable via the companion service as a file). Wrong
+  magic/range → defaults (Rock starter).
+- MIDI in: GM drum-map subset (36 kick, 38 snare, 42/46 hats, 45/48/50
+  toms, 49 crash, 51 ride, 39 extra) plus chromatic F3… pad playing.
+  MIDI out: pad hits send the GM note. Sequencer MIDI-out and MIDI
+  clock sync are phase 2.
+
+## Milestones
+
+- [x] **M1** Research + repo: `base/` = fm1-base submodule, `app/` on
+  the template contract, pure-C core + host unit test (886 checks),
+  host-simulator script, screen in amber RT‑223 style.
+- [x] **M2** Device build: `./build.sh` produces `zoomy.fwsc`
+  (identity `FM-1_4200`, ~93 KB app image); all fm1-base build
+  checks pass (no doubles, no 64-bit division, register-access).
+  **Not yet flashed** — no hardware test yet. First flash: back up
+  with M‑Flasher, install stock V15 if needed, then
+  `base/.venv/bin/python base/tools/fm1_install.py app/build/zoomy.fwsc`
+  (or `./build.sh --install`). Check worst-block CPU on the meter,
+  tune voices by ear against the web app, watch for screen tearing.
+- [ ] **M3** Browser emulator (`./build.sh --web`) page + installer
+  site (`tools/publish_site.sh`), verify against the Firmware Hub:
+  check `FM-1_42` isn't a taken identity prefix, set repo/install/
+  site in `app/fm1.toml` (release builds refuse until set).
+- [ ] **M4** Musical phase 2: sequencer MIDI out + clock in/out,
+  sampled kits (see above), Bluetooth MIDI (`ble = true` + `OBJ_BLE`),
+  song mode (chain the patterns), per-voice tuning page.

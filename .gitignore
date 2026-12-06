@@ -1,0 +1,14 @@
+# build products (device package, host sim, browser emu)
+app/build/
+app/web/
+*.fwsc
+
+# the fm1-base submodule carries its own .gitignore (.toolchain/, .venv/
+# inside base/ are never committed here either)
+base/.venv/
+base/.toolchain/
+
+# local only
+samples/
+*.wav
+.DS_Store

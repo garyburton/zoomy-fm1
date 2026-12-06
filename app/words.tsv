@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MPL-2.0
+# Zoomy's words for a screen reader (fm1-reader): the text on the screen
+# <TAB> what to say. Common words are merged in by the build.
+# TODO: set the real site url before publishing
+# url: https://garyburton.github.io/zoomy-fm1/words/
+ZOOMY	zoomie
+KICK	kick
+TOM1	tom 1
+SNARE	snare
+TOM2	tom 2
+CLOSED HAT	closed hat
+TOM3	tom 3
+OPEN HAT	open hat
+CRASH	crash
+EXTRA 1	extra 1
+RIDE	ride
+KCK	kick
+SNR	snare
+CHT	closed hat
+OHT	open hat
+TM1	tom 1
+TM2	tom 2
+TM3	tom 3
+CRSH	crash
+RDE	ride
+EXT	extra
+GRID	grid
+LIVE	live
+PLAYING	playing
+STOPPED	stopped
+PATTERN	pattern
+CUSTOM	custom
+ROCK STARTER	rock starter
+FUNK STARTER	funk starter
+ELECTRO STARTER	electro starter
+KIT	kit
+STUDIO	studio
+ROCK	rock
+ELECTRO	electro
+JAZZ	jazz
+SWING	swing
+TEMPO	tempo
+BPM	bpm
+BEAT	beat
+VOICE	voice
+VOL	volume
+SAVED	saved
+SAVE	save
+FAILED	failed
+RANDOM	random
+CLEARED	cleared
+SHIFT	shift
+ALL	all
+BUTTON	button
