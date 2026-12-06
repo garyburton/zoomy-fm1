@@ -12,7 +12,7 @@ companion = true            # settings backup/restore over USB (app.h APP_FILE_O
 # Add ble = true (and OBJ_BLE) once the synth core is hardware-proven.
 # the site (tools/make_site.py, tools/publish_site.sh)
 tagline = "Zoom RhythmTrak RT-223 drum machine for the M-VAVE FM-1"
-repo = ""                   # TODO: fill in when the repository is published
+repo = "https://github.com/garyburton/zoomy-fm1"
 licence = "MPL-2.0"
 credits = "Built on fm1-base (Charles Vestal) and felucca-bsp; patterns ported from the Zoomy web recreation of the Zoom RT-223."
 # firmware.json, for firmware hubs (docs/FIRMWARE-JSON.md)
