@@ -7,6 +7,8 @@ usb_manufacturer = "zoomy-fm1"
 usb_product = "ZOOMY FM-1"
 o2 = []                     # the DSP lives in zoomy_core.c, included by app.c (unity build)
 words = "words.tsv"
+emu = ["data", "image"]   # browser emulator: keep the data area (samples!) in IndexedDB,
+                        # and Save/Load image for the whole emulated state
 companion = true            # settings backup/restore over USB (app.h APP_FILE_OBJS)
 # No Bluetooth / WiFi in v1: smaller image, no radio store objects.
 # Add ble = true (and OBJ_BLE) once the synth core is hardware-proven.

@@ -108,6 +108,11 @@ functions (no encoder "push" exists to map).
 - [x] Sampled kits: packer + companion transfer + on-device playback
   (above); verified end-to-end on the host simulator (companion
   put/get byte-identical; boot from a flash image with a bundle).
+  Browser emulator too: `emu = ["data", "image"]` keeps the data
+  area in IndexedDB, and the app's own emu part
+  (`app/web/emu/app.js`) adds Load/Unload samples… buttons that
+  inject the bundle into the kept data area; verified in headless
+  Chromium (load, reload, and browser-restart persistence).
 - [ ] **M4** Musical phase 2: sequencer MIDI out + clock in/out,
   Bluetooth MIDI (`ble = true` + `OBJ_BLE`), song mode (chain the
   patterns), per-voice tuning page.

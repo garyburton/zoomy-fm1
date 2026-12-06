@@ -56,6 +56,11 @@ the web app builds them from your uploaded pool:
    the [companion page](https://garyburton.github.io/zoomy-fm1/companion/)
    of this site, or with
    `fm1-base/tools/fm1_companion.py put samples.bin samples`.
+   In the browser emulator, use the **Load samples…** button in
+   the page bar instead (same bundle file): the page reloads with
+   the samples in its flash, kept across reloads and browser
+   restarts in IndexedDB. The companion page also reaches an open
+   emulator tab as a virtual device.
    The screen says SAMPLES LOADED. Deleting the file (companion
    `rm samples`) returns to synth-only.
 
