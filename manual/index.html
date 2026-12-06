@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZOOMY: Zoomy for the FM-1 — manual (draft)</title>
+<meta name="description" content="Zoomy for the FM-1 — manual (draft) for ZOOMY, a firmware for the M-VAVE FM-1.">
+<style>
+/* paper and ink: warm white paper, ink-blue type, vermilion for what is played, mustard for asides; a shade of the
+   paper for code and callouts (CTL-1's; a firmware may restyle its site) */
+:root {
+  --paper: #fbf8f1; --sheet: #efe9dc; --rule: #ddd4c2; --ink: #1e2b5a; --muted: #5d6585;
+  --hot: #e5482e; --hot-t: #f8d3c9; --cool: #d9a21b; --cool-t: #f5e4b8;
+  --hot-ink: #c23a22;                                 /* the vermilion as text: 4.5:1 on the paper */
+  color-scheme: light;
+}
+body {
+  background: var(--paper); color: var(--ink); margin: 0;
+  font: 400 17px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  padding-inline: 16px; padding-block: 32px 64px;
+}
+main { max-width: 46rem; margin: 0 auto; }
+.page > .site { max-width: 46rem; margin-inline: auto; }
+main:focus { outline: none; }
+h1, h2, h3 { font-family: inherit; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2.2rem; font-weight: 700; margin: 0 0 .4rem; letter-spacing: .02em; }
+h2 { font-size: 1.3rem; font-weight: 700; margin: 3rem 0 .8rem; padding-top: .8rem; border-top: 2px solid var(--ink); }
+h2 .num { color: var(--hot); margin-right: .5em; font-variant-numeric: tabular-nums; }
+h3 { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 .5rem; }
+p, li { max-width: 65ch; }
+p { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+li { margin: .2rem 0; }
+li::marker { color: var(--hot); }
+strong { font-weight: 700; }
+a { color: var(--ink); text-decoration-color: var(--hot); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { background: var(--hot-t); }
+:focus-visible { outline: 3px solid var(--hot-ink); outline-offset: 2px; }
+.skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 1; }
+.skip:focus { top: 0; }
+code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; }
+code { background: var(--sheet); padding: .08em .35em; border-radius: 3px; }
+pre { background: var(--sheet); border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.45; margin: 0 0 1.2rem; }
+pre code { background: none; padding: 0; font-size: inherit; }
+hr { display: none; }
+.table { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; color: var(--muted); border-bottom: 2px solid var(--ink); }
+td:first-child { white-space: nowrap; }
+.lede { margin-bottom: 1.6rem; }
+.status { background: var(--sheet); border-radius: 6px; padding: 12px 16px; }
+.status p { margin: 0; }
+.site { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.2rem; margin: 0 0 1.6rem; padding-bottom: .5rem; border-bottom: 2px solid var(--ink); }
+.site .home { font-size: 1.1rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.site .home:hover { color: var(--hot-ink); background: none; }
+.site nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .92rem; }
+.site nav a { color: var(--ink); text-underline-offset: 3px; }
+.site nav a[aria-current] { text-decoration: none; color: var(--hot-ink); }
+a.home { color: inherit; text-decoration: none; }
+a.home:hover { background: none; color: var(--hot-ink); }
+main > a.home { display: inline-block; font-size: .9rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .4rem; }
+.callout { border-left: 4px solid var(--cool); background: var(--cool-t); padding: 10px 16px; margin: 0 0 1.2rem; max-width: 65ch; border-radius: 0 6px 6px 0; }
+.callout p { margin: 0; }
+details { background: var(--sheet); border-radius: 6px; padding: 0 16px; margin: 0 0 1.2rem; }
+details > summary { cursor: pointer; padding: 10px 0; }
+details[open] > summary { margin-bottom: .4rem; }
+details > :last-child { margin-bottom: 1rem; }
+.swatch { display: inline-block; width: .7em; height: .7em; margin-right: .4em; vertical-align: .02em; }
+nav.contents ol { columns: 2 14rem; column-gap: 2rem; padding-left: 1.3rem; }
+.figs { display: flex; flex-wrap: wrap; gap: 20px; margin: .4rem 0 1.6rem; }
+figure { margin: 0; flex: 0 1 auto; }
+figure img { display: block; max-width: 100%; height: auto; }
+figure.shot img { width: 300px; image-rendering: pixelated; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule); }
+figure.wide { flex-basis: 100%; }
+figure.wide img { width: 100%; }
+figcaption { color: var(--muted); font-size: .88rem; margin-top: .4rem; max-width: 300px; }
+figure.wide figcaption { max-width: none; }
+nav.contents li { break-inside: avoid; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="page">
+<main id="content" tabindex="-1">
+<a class="home" href="../">ZOOMY</a>
+<h1>Zoomy for the FM-1 — manual (draft)</h1>
+<p>A pocket recreation of the Zoom RhythmTrak RT-223 drum machine: 10 voices (kick, tom 1, snare, tom 2, closed hat, tom 3, open hat, crash, extra 1, ride), a 16-step sequencer, starter patterns, tap tempo and swing. The voices are synthesized in the firmware by default; load a Zoomy sample pack (below) and the RT-223's 70 factory kits (00 BASIC ... 69 SFX 2) join the kit list, sample assignments exactly as in the web app.</p>
+<h2 id="the-screen">The screen</h2>
+<p>Amber RT-223-style LCD: big BPM top-right, pattern name, beat while playing, and the 10×16 step grid (rows in musical order, labelled by the RT-223 pad number). The footer shows kit, swing, selected voice and volume. The currently playing step is outlined in white.</p>
+<h2 id="controls">Controls</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table: Controls (Control, What it does)"><table><thead><tr><th>Control</th><th>What it does</th></tr></thead><tbody><tr><td>PLAY</td><td>run / stop the sequencer</td></tr><tr><td>SEQ</td><td>cycle LIVE → GRID → TWEAK modes</td></tr><tr><td>Keys (LIVE)</td><td>first 10 piano keys play the 10 voices (velocity-sensitive)</td></tr><tr><td>White keys (GRID)</td><td>keys 1–16 toggle those steps for the selected voice; turning a step on plays it</td></tr><tr><td>SELECT encoder</td><td>tempo, 40–250 BPM</td></tr><tr><td>ALGO encoder</td><td>starter pattern: Rock / Funk / Electro (editing makes it CUSTOM)</td></tr><tr><td>PRESET encoder</td><td>kit: Studio / Rock / Electro / Jazz, then (with samples loaded) 00 BASIC ... 69 SFX 2</td></tr><tr><td>K1</td><td>selected voice (the GRID row)</td></tr><tr><td>K2</td><td>swing, 0–50%</td></tr><tr><td>K3 / K4</td><td>rotate the selected voice / whole pattern one step per detent</td></tr><tr><td>EDIT</td><td>randomize the pattern</td></tr><tr><td>GLO</td><td>clear the pattern</td></tr><tr><td>HOME</td><td>tap tempo (tap twice or more)</td></tr><tr><td>SAVE</td><td>store pattern + settings (lit while there are unsaved changes)</td></tr><tr><td>MASTER pot</td><td>volume</td></tr></tbody></table></div>
+<h2 id="sound-shaping-tweak-mode">Sound shaping (TWEAK mode)</h2>
+<p>Press SEQ until the screen says TWEAK. It shows the selected voice's parameters, four to a page, each labelled with the encoder that turns it (<strong>SELECT / ALGO / PRESET / K1</strong>). <strong>K2</strong> moves between pages, <strong>K3</strong> chooses the voice, <strong>K4</strong> cycles the kit. Piano keys audition voices as in LIVE; turning a parameter previews the voice while stopped. Parameters are saved per voice with SAVE (synth and sampled shaping are stored separately).</p>
+<p>Synth voices have their own sets: kick LEVEL/PITCH/DECAY/CLICK; toms LEVEL/PITCH/DECAY/TONE (pitch glide); snare LEVEL/DECAY/ PITCH/SNAP/BODY/BRIGHT; hats LEVEL/DECAY/BRIGHT; crash LEVEL/ DECAY/BRIGHT/METAL; ride LEVEL/DECAY/PING/STICK; extra LEVEL/ PITCH/DECAY/WAVE. Sampled voices get LEVEL, PITCH (±12 semitones), ENV (decay gate; 100 = unshaped) and TONE (brightness).</p>
+<p>MIDI in: GM drum notes (36 kick … 51 ride) and chromatic F3–C4 as pads. Pad hits go out as GM drum notes. USB audio: the mix is recordable over USB (fm1-base default).</p>
+<p>Updating firmware: REC held at power-on = update mode. A full recovery ladder is in the repository's <code>docs/RESEARCH.md</code> — back up your flash with M-Flasher before experimenting.</p>
+<h2 id="loading-a-sample-pack-the-frankenstein-zip">Loading a sample pack (the Frankenstein zip)</h2>
+<p>The firmware ships synth-only. To add the sampled kits, exactly as the web app builds them from your uploaded pool:</p>
+<ol><li>On your computer, pack the zip (never commit the result — the samples are yours, not ours to redistribute): <code>python3 tools/pack_samples.py ~/Downloads/Zoomy_Frankenstein_Samples.zip samples.bin</code></li><li>Stop playback on the FM-1 (PLAY = stopped), connect USB, and upload <code>samples.bin</code> to the file named <strong>samples</strong> — either on the <a href="https://garyburton.github.io/zoomy-fm1/companion/">companion page</a> of this site, or with <code>fm1-base/tools/fm1_companion.py put samples.bin samples</code>. In the browser emulator, use the <strong>Load samples…</strong> button in the page bar instead (same bundle file): the page reloads with the samples in its flash, kept across reloads and browser restarts in IndexedDB. The companion page also reaches an open emulator tab as a virtual device. The screen says SAMPLES LOADED. Deleting the file (companion <code>rm samples</code>) returns to synth-only.</li></ol>
+<p>Kit assignments follow the web app: factory kit N rotates through the pool's source kits (RT-234 A/B, MRT-3B kits), Jazz kits keep synth snare/hats, Voice Percussion substitutes a clap/rim sound. Samples are trimmed, resampled (kick/toms 11 kHz, the rest 22 kHz) and ADPCM-packed to fit the FM-1's flash; crash/open-hat/ride tails loop. Turning PRESET past Jazz cycles the 70 kits by their RT-223 names. Settings remember the selected kit across power cycles — a sample kit selected while no bundle is loaded falls back to Studio.</p>
+</main>
+</div>
+</body>
+</html>
